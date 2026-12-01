@@ -28,7 +28,7 @@ import SystemPackage
 
 extension IntegrationSuite {
     /// Clone a rootfs mount to a new location for use by a container in a pod
-    private func cloneRootfs(_ rootfs: Containerization.Mount, testID: String, containerID: String) throws -> Containerization.Mount {
+    func cloneRootfs(_ rootfs: Containerization.Mount, testID: String, containerID: String) throws -> Containerization.Mount {
         let clonePath = Self.testDir.appending(component: "\(testID)-\(containerID).ext4").absolutePath()
         try? FileManager.default.removeItem(atPath: clonePath)
         return try rootfs.clone(to: clonePath)
@@ -38,9 +38,7 @@ extension IntegrationSuite {
         let id = "test-pod-single-container"
 
         let bs = try await bootstrap(id)
-        let pod = try LinuxPod(id, vmm: bs.vmm) { config in
-            config.cpus = 4
-            config.memoryInBytes = 1024.mib()
+        let pod = try LinuxPod(id, vmm: bs.vmm, vm: .default) { config in
             config.bootLog = bs.bootLog
         }
 
@@ -63,9 +61,7 @@ extension IntegrationSuite {
         let id = "test-pod-multiple-containers"
 
         let bs = try await bootstrap(id)
-        let pod = try LinuxPod(id, vmm: bs.vmm) { config in
-            config.cpus = 4
-            config.memoryInBytes = 1024.mib()
+        let pod = try LinuxPod(id, vmm: bs.vmm, vm: .default) { config in
             config.bootLog = bs.bootLog
         }
 
@@ -100,9 +96,7 @@ extension IntegrationSuite {
         let id = "test-pod-container-output"
 
         let bs = try await bootstrap(id)
-        let pod = try LinuxPod(id, vmm: bs.vmm) { config in
-            config.cpus = 4
-            config.memoryInBytes = 1024.mib()
+        let pod = try LinuxPod(id, vmm: bs.vmm, vm: .default) { config in
             config.bootLog = bs.bootLog
         }
 
@@ -132,9 +126,7 @@ extension IntegrationSuite {
         let id = "test-pod-concurrent-containers"
 
         let bs = try await bootstrap(id)
-        let pod = try LinuxPod(id, vmm: bs.vmm) { config in
-            config.cpus = 4
-            config.memoryInBytes = 1024.mib()
+        let pod = try LinuxPod(id, vmm: bs.vmm, vm: .default) { config in
             config.bootLog = bs.bootLog
         }
 
@@ -177,9 +169,7 @@ extension IntegrationSuite {
         let id = "test-pod-exec-in-container"
 
         let bs = try await bootstrap(id)
-        let pod = try LinuxPod(id, vmm: bs.vmm) { config in
-            config.cpus = 4
-            config.memoryInBytes = 1024.mib()
+        let pod = try LinuxPod(id, vmm: bs.vmm, vm: .default) { config in
             config.bootLog = bs.bootLog
         }
 
@@ -218,9 +208,7 @@ extension IntegrationSuite {
         let id = "test-pod-exec-in-container-env"
 
         let bs = try await bootstrap(id)
-        let pod = try LinuxPod(id, vmm: bs.vmm) { config in
-            config.cpus = 4
-            config.memoryInBytes = 1024.mib()
+        let pod = try LinuxPod(id, vmm: bs.vmm, vm: .default) { config in
             config.bootLog = bs.bootLog
         }
 
@@ -260,9 +248,7 @@ extension IntegrationSuite {
         let id = "test-pod-container-hostname"
 
         let bs = try await bootstrap(id)
-        let pod = try LinuxPod(id, vmm: bs.vmm) { config in
-            config.cpus = 4
-            config.memoryInBytes = 1024.mib()
+        let pod = try LinuxPod(id, vmm: bs.vmm, vm: .default) { config in
             config.bootLog = bs.bootLog
         }
 
@@ -293,9 +279,7 @@ extension IntegrationSuite {
         let id = "test-pod-container-hostname-default"
 
         let bs = try await bootstrap(id)
-        let pod = try LinuxPod(id, vmm: bs.vmm) { config in
-            config.cpus = 4
-            config.memoryInBytes = 1024.mib()
+        let pod = try LinuxPod(id, vmm: bs.vmm, vm: .default) { config in
             config.bootLog = bs.bootLog
         }
 
@@ -325,9 +309,7 @@ extension IntegrationSuite {
         let id = "test-pod-stop-container-idempotency"
 
         let bs = try await bootstrap(id)
-        let pod = try LinuxPod(id, vmm: bs.vmm) { config in
-            config.cpus = 4
-            config.memoryInBytes = 1024.mib()
+        let pod = try LinuxPod(id, vmm: bs.vmm, vm: .default) { config in
             config.bootLog = bs.bootLog
         }
 
@@ -354,9 +336,7 @@ extension IntegrationSuite {
         let id = "test-pod-list-containers"
 
         let bs = try await bootstrap(id)
-        let pod = try LinuxPod(id, vmm: bs.vmm) { config in
-            config.cpus = 4
-            config.memoryInBytes = 1024.mib()
+        let pod = try LinuxPod(id, vmm: bs.vmm, vm: .default) { config in
             config.bootLog = bs.bootLog
         }
 
@@ -382,9 +362,7 @@ extension IntegrationSuite {
         let id = "test-pod-container-statistics"
 
         let bs = try await bootstrap(id)
-        let pod = try LinuxPod(id, vmm: bs.vmm) { config in
-            config.cpus = 4
-            config.memoryInBytes = 1024.mib()
+        let pod = try LinuxPod(id, vmm: bs.vmm, vm: .default) { config in
             config.bootLog = bs.bootLog
         }
 
@@ -438,9 +416,7 @@ extension IntegrationSuite {
         let id = "test-pod-memory-events-oom-kill"
 
         let bs = try await bootstrap(id)
-        let pod = try LinuxPod(id, vmm: bs.vmm) { config in
-            config.cpus = 4
-            config.memoryInBytes = 1024.mib()
+        let pod = try LinuxPod(id, vmm: bs.vmm, vm: .default) { config in
             config.bootLog = bs.bootLog
         }
 
@@ -497,9 +473,7 @@ extension IntegrationSuite {
         let id = "test-pod-container-resource-limits"
 
         let bs = try await bootstrap(id)
-        let pod = try LinuxPod(id, vmm: bs.vmm) { config in
-            config.cpus = 4
-            config.memoryInBytes = 1024.mib()
+        let pod = try LinuxPod(id, vmm: bs.vmm, vm: .default) { config in
             config.bootLog = bs.bootLog
         }
 
@@ -568,9 +542,7 @@ extension IntegrationSuite {
         let id = "test-pod-container-filesystem-isolation"
 
         let bs = try await bootstrap(id)
-        let pod = try LinuxPod(id, vmm: bs.vmm) { config in
-            config.cpus = 4
-            config.memoryInBytes = 1024.mib()
+        let pod = try LinuxPod(id, vmm: bs.vmm, vm: .default) { config in
             config.bootLog = bs.bootLog
         }
 
@@ -639,9 +611,7 @@ extension IntegrationSuite {
         let id = "test-pod-container-pid-isolation"
 
         let bs = try await bootstrap(id)
-        let pod = try LinuxPod(id, vmm: bs.vmm) { config in
-            config.cpus = 4
-            config.memoryInBytes = 1024.mib()
+        let pod = try LinuxPod(id, vmm: bs.vmm, vm: .default) { config in
             config.bootLog = bs.bootLog
         }
 
@@ -720,9 +690,7 @@ extension IntegrationSuite {
         let id = "test-pod-container-independent-limits"
 
         let bs = try await bootstrap(id)
-        let pod = try LinuxPod(id, vmm: bs.vmm) { config in
-            config.cpus = 4
-            config.memoryInBytes = 1024.mib()
+        let pod = try LinuxPod(id, vmm: bs.vmm, vm: .default) { config in
             config.bootLog = bs.bootLog
         }
 
@@ -844,9 +812,7 @@ extension IntegrationSuite {
         let id = "test-pod-shared-pid-namespace"
 
         let bs = try await bootstrap(id)
-        let pod = try LinuxPod(id, vmm: bs.vmm) { config in
-            config.cpus = 4
-            config.memoryInBytes = 1024.mib()
+        let pod = try LinuxPod(id, vmm: bs.vmm, vm: .default) { config in
             config.bootLog = bs.bootLog
             config.sharedNamespaces = [.process]
         }
@@ -888,9 +854,7 @@ extension IntegrationSuite {
         let id = "test-pod-shared-ipc-namespace"
 
         let bs = try await bootstrap(id)
-        let pod = try LinuxPod(id, vmm: bs.vmm) { config in
-            config.cpus = 4
-            config.memoryInBytes = 1024.mib()
+        let pod = try LinuxPod(id, vmm: bs.vmm, vm: VMResources(cpus: 4, memoryInBytes: 1024.mib())) { config in
             config.bootLog = bs.bootLog
             config.sharedNamespaces = [.interprocessCommunication]
         }
@@ -938,9 +902,7 @@ extension IntegrationSuite {
         let bs = try await bootstrap(id)
         var rootfs = bs.rootfs
         rootfs.options.append("ro")
-        let pod = try LinuxPod(id, vmm: bs.vmm) { config in
-            config.cpus = 4
-            config.memoryInBytes = 1024.mib()
+        let pod = try LinuxPod(id, vmm: bs.vmm, vm: .default) { config in
             config.bootLog = bs.bootLog
         }
 
@@ -966,9 +928,7 @@ extension IntegrationSuite {
         let bs = try await bootstrap(id)
         var rootfs = bs.rootfs
         rootfs.options.append("ro")
-        let pod = try LinuxPod(id, vmm: bs.vmm) { config in
-            config.cpus = 4
-            config.memoryInBytes = 1024.mib()
+        let pod = try LinuxPod(id, vmm: bs.vmm, vm: .default) { config in
             config.bootLog = bs.bootLog
         }
 
@@ -1010,9 +970,7 @@ extension IntegrationSuite {
             .appendingPathComponent("pod-config.txt")
         try testContent.write(to: hostFile, atomically: true, encoding: .utf8)
 
-        let pod = try LinuxPod(id, vmm: bs.vmm) { config in
-            config.cpus = 4
-            config.memoryInBytes = 1024.mib()
+        let pod = try LinuxPod(id, vmm: bs.vmm, vm: .default) { config in
             config.bootLog = bs.bootLog
         }
 
@@ -1053,9 +1011,7 @@ extension IntegrationSuite {
         let id = "test-pod-container-hosts"
 
         let bs = try await bootstrap(id)
-        let pod = try LinuxPod(id, vmm: bs.vmm) { config in
-            config.cpus = 4
-            config.memoryInBytes = 1024.mib()
+        let pod = try LinuxPod(id, vmm: bs.vmm, vm: .default) { config in
             config.bootLog = bs.bootLog
         }
 
@@ -1093,9 +1049,7 @@ extension IntegrationSuite {
         let id = "test-pod-multi-dns"
 
         let bs = try await bootstrap(id)
-        let pod = try LinuxPod(id, vmm: bs.vmm) { config in
-            config.cpus = 4
-            config.memoryInBytes = 1024.mib()
+        let pod = try LinuxPod(id, vmm: bs.vmm, vm: .default) { config in
             config.bootLog = bs.bootLog
         }
 
@@ -1150,9 +1104,7 @@ extension IntegrationSuite {
         let id = "test-pod-multi-hosts"
 
         let bs = try await bootstrap(id)
-        let pod = try LinuxPod(id, vmm: bs.vmm) { config in
-            config.cpus = 4
-            config.memoryInBytes = 1024.mib()
+        let pod = try LinuxPod(id, vmm: bs.vmm, vm: .default) { config in
             config.bootLog = bs.bootLog
         }
 
@@ -1220,9 +1172,7 @@ extension IntegrationSuite {
         let id = "test-pod-level-dns"
 
         let bs = try await bootstrap(id)
-        let pod = try LinuxPod(id, vmm: bs.vmm) { config in
-            config.cpus = 4
-            config.memoryInBytes = 1024.mib()
+        let pod = try LinuxPod(id, vmm: bs.vmm, vm: .default) { config in
             config.bootLog = bs.bootLog
             // Set DNS at the pod level
             config.dns = DNS(nameservers: ["9.9.9.9", "149.112.112.112"])
@@ -1279,9 +1229,7 @@ extension IntegrationSuite {
         let id = "test-pod-level-dns-override"
 
         let bs = try await bootstrap(id)
-        let pod = try LinuxPod(id, vmm: bs.vmm) { config in
-            config.cpus = 4
-            config.memoryInBytes = 1024.mib()
+        let pod = try LinuxPod(id, vmm: bs.vmm, vm: .default) { config in
             config.bootLog = bs.bootLog
             // Set DNS at the pod level
             config.dns = DNS(nameservers: ["9.9.9.9"])
@@ -1341,9 +1289,7 @@ extension IntegrationSuite {
         let id = "test-pod-level-hosts"
 
         let bs = try await bootstrap(id)
-        let pod = try LinuxPod(id, vmm: bs.vmm) { config in
-            config.cpus = 4
-            config.memoryInBytes = 1024.mib()
+        let pod = try LinuxPod(id, vmm: bs.vmm, vm: .default) { config in
             config.bootLog = bs.bootLog
             // Set hosts at the pod level
             config.hosts = Hosts(entries: [
@@ -1403,9 +1349,7 @@ extension IntegrationSuite {
         let id = "test-pod-level-hosts-override"
 
         let bs = try await bootstrap(id)
-        let pod = try LinuxPod(id, vmm: bs.vmm) { config in
-            config.cpus = 4
-            config.memoryInBytes = 1024.mib()
+        let pod = try LinuxPod(id, vmm: bs.vmm, vm: .default) { config in
             config.bootLog = bs.bootLog
             // Set hosts at the pod level
             config.hosts = Hosts(entries: [
@@ -1478,9 +1422,7 @@ extension IntegrationSuite {
         let id = "test-pod-level-hostname"
 
         let bs = try await bootstrap(id)
-        let pod = try LinuxPod(id, vmm: bs.vmm) { config in
-            config.cpus = 4
-            config.memoryInBytes = 1024.mib()
+        let pod = try LinuxPod(id, vmm: bs.vmm, vm: .default) { config in
             config.bootLog = bs.bootLog
             // Set hostname at the pod level
             config.hostname = "pod-host"
@@ -1529,9 +1471,7 @@ extension IntegrationSuite {
         let id = "test-pod-level-hostname-override"
 
         let bs = try await bootstrap(id)
-        let pod = try LinuxPod(id, vmm: bs.vmm) { config in
-            config.cpus = 4
-            config.memoryInBytes = 1024.mib()
+        let pod = try LinuxPod(id, vmm: bs.vmm, vm: .default) { config in
             config.bootLog = bs.bootLog
             // Set hostname at the pod level
             config.hostname = "pod-host"
@@ -1584,9 +1524,7 @@ extension IntegrationSuite {
         let id = "test-pod-rlimit-open-files"
 
         let bs = try await bootstrap(id)
-        let pod = try LinuxPod(id, vmm: bs.vmm) { config in
-            config.cpus = 4
-            config.memoryInBytes = 1024.mib()
+        let pod = try LinuxPod(id, vmm: bs.vmm, vm: .default) { config in
             config.bootLog = bs.bootLog
         }
 
@@ -1623,9 +1561,7 @@ extension IntegrationSuite {
         let id = "test-pod-rlimit-exec"
 
         let bs = try await bootstrap(id)
-        let pod = try LinuxPod(id, vmm: bs.vmm) { config in
-            config.cpus = 4
-            config.memoryInBytes = 1024.mib()
+        let pod = try LinuxPod(id, vmm: bs.vmm, vm: .default) { config in
             config.bootLog = bs.bootLog
         }
 
@@ -1676,9 +1612,7 @@ extension IntegrationSuite {
         let id = "test-pod-use-init-basic"
 
         let bs = try await bootstrap(id)
-        let pod = try LinuxPod(id, vmm: bs.vmm) { config in
-            config.cpus = 4
-            config.memoryInBytes = 1024.mib()
+        let pod = try LinuxPod(id, vmm: bs.vmm, vm: .default) { config in
             config.bootLog = bs.bootLog
         }
 
@@ -1711,9 +1645,7 @@ extension IntegrationSuite {
         let bs = try await bootstrap(id)
 
         // Test exit code 0
-        var pod = try LinuxPod("\(id)-success", vmm: bs.vmm) { config in
-            config.cpus = 4
-            config.memoryInBytes = 1024.mib()
+        var pod = try LinuxPod("\(id)-success", vmm: bs.vmm, vm: .default) { config in
             config.bootLog = bs.bootLog
         }
 
@@ -1732,9 +1664,7 @@ extension IntegrationSuite {
         }
 
         // Test non-zero exit code
-        pod = try LinuxPod("\(id)-failure", vmm: bs.vmm) { config in
-            config.cpus = 4
-            config.memoryInBytes = 1024.mib()
+        pod = try LinuxPod("\(id)-failure", vmm: bs.vmm, vm: .default) { config in
             config.bootLog = bs.bootLog
         }
 
@@ -1753,9 +1683,7 @@ extension IntegrationSuite {
         }
 
         // Test custom exit code
-        pod = try LinuxPod("\(id)-custom", vmm: bs.vmm) { config in
-            config.cpus = 4
-            config.memoryInBytes = 1024.mib()
+        pod = try LinuxPod("\(id)-custom", vmm: bs.vmm, vm: .default) { config in
             config.bootLog = bs.bootLog
         }
 
@@ -1778,9 +1706,7 @@ extension IntegrationSuite {
         let id = "test-pod-use-init-signal"
 
         let bs = try await bootstrap(id)
-        let pod = try LinuxPod(id, vmm: bs.vmm) { config in
-            config.cpus = 4
-            config.memoryInBytes = 1024.mib()
+        let pod = try LinuxPod(id, vmm: bs.vmm, vm: .default) { config in
             config.bootLog = bs.bootLog
         }
 
@@ -1815,9 +1741,7 @@ extension IntegrationSuite {
         let id = "test-pod-use-init-multiple"
 
         let bs = try await bootstrap(id)
-        let pod = try LinuxPod(id, vmm: bs.vmm) { config in
-            config.cpus = 4
-            config.memoryInBytes = 1024.mib()
+        let pod = try LinuxPod(id, vmm: bs.vmm, vm: .default) { config in
             config.bootLog = bs.bootLog
         }
 
@@ -1871,9 +1795,7 @@ extension IntegrationSuite {
         let id = "test-pod-use-init-shared-pid"
 
         let bs = try await bootstrap(id)
-        let pod = try LinuxPod(id, vmm: bs.vmm) { config in
-            config.cpus = 4
-            config.memoryInBytes = 1024.mib()
+        let pod = try LinuxPod(id, vmm: bs.vmm, vm: .default) { config in
             config.bootLog = bs.bootLog
             config.sharedNamespaces = [.process]
         }
@@ -1918,9 +1840,7 @@ extension IntegrationSuite {
 
         let hostSocketPath = try createPodHostUnixSocket()
 
-        let pod = try LinuxPod(id, vmm: bs.vmm) { config in
-            config.cpus = 4
-            config.memoryInBytes = 1024.mib()
+        let pod = try LinuxPod(id, vmm: bs.vmm, vm: .default) { config in
             config.bootLog = bs.bootLog
         }
 
@@ -1986,9 +1906,7 @@ extension IntegrationSuite {
         let id = "test-pod-sysctl"
 
         let bs = try await bootstrap(id)
-        let pod = try LinuxPod(id, vmm: bs.vmm) { config in
-            config.cpus = 4
-            config.memoryInBytes = 1024.mib()
+        let pod = try LinuxPod(id, vmm: bs.vmm, vm: .default) { config in
             config.bootLog = bs.bootLog
         }
 
@@ -2027,9 +1945,7 @@ extension IntegrationSuite {
         let id = "test-pod-sysctl-multi"
 
         let bs = try await bootstrap(id)
-        let pod = try LinuxPod(id, vmm: bs.vmm) { config in
-            config.cpus = 4
-            config.memoryInBytes = 1024.mib()
+        let pod = try LinuxPod(id, vmm: bs.vmm, vm: .default) { config in
             config.bootLog = bs.bootLog
         }
 
@@ -2089,9 +2005,7 @@ extension IntegrationSuite {
         let id = "test-pod-invalid-volume-ref"
         let bs = try await bootstrap(id)
 
-        let pod = try LinuxPod(id, vmm: bs.vmm) { config in
-            config.cpus = 4
-            config.memoryInBytes = 1024.mib()
+        let pod = try LinuxPod(id, vmm: bs.vmm, vm: .default) { config in
             config.bootLog = bs.bootLog
         }
 
@@ -2115,9 +2029,7 @@ extension IntegrationSuite {
         let id = "test-pod-duplicate-volume-name"
         let bs = try await bootstrap(id)
 
-        let pod = try LinuxPod(id, vmm: bs.vmm) { config in
-            config.cpus = 4
-            config.memoryInBytes = 1024.mib()
+        let pod = try LinuxPod(id, vmm: bs.vmm, vm: .default) { config in
             config.bootLog = bs.bootLog
             config.volumes = [
                 .init(name: "data", source: .nbd(url: URL(string: "nbd://localhost:10809")!), format: "ext4"),
@@ -2155,9 +2067,7 @@ extension IntegrationSuite {
             throw IntegrationError.assert(msg: "failed to create network interface")
         }
 
-        let pod = try LinuxPod(id, vmm: bs.vmm) { config in
-            config.cpus = 4
-            config.memoryInBytes = 1024.mib()
+        let pod = try LinuxPod(id, vmm: bs.vmm, vm: .default) { config in
             config.bootLog = bs.bootLog
             config.interfaces = [interface]
         }
@@ -2208,9 +2118,7 @@ extension IntegrationSuite {
         let filesystem = try EXT4.Formatter(FilePath(diskImageURL.absolutePath()), minDiskSize: 64.mib())
         try filesystem.close()
 
-        let pod = try LinuxPod(id, vmm: bs.vmm) { config in
-            config.cpus = 4
-            config.memoryInBytes = 1024.mib()
+        let pod = try LinuxPod(id, vmm: bs.vmm, vm: .default) { config in
             config.bootLog = bs.bootLog
         }
 
@@ -2323,9 +2231,7 @@ extension IntegrationSuite {
         let id = "test-pod-hotplug-virtiofs-rootfs"
         let bs = try await bootstrap(id)
 
-        let pod = try LinuxPod(id, vmm: bs.vmm) { config in
-            config.cpus = 4
-            config.memoryInBytes = 1024.mib()
+        let pod = try LinuxPod(id, vmm: bs.vmm, vm: .default) { config in
             config.bootLog = bs.bootLog
         }
 
@@ -2382,9 +2288,7 @@ extension IntegrationSuite {
         let id = "test-pod-hotplug-block-rootfs"
         let bs = try await bootstrap(id)
 
-        let pod = try LinuxPod(id, vmm: bs.vmm) { config in
-            config.cpus = 4
-            config.memoryInBytes = 1024.mib()
+        let pod = try LinuxPod(id, vmm: bs.vmm, vm: .default) { config in
             config.bootLog = bs.bootLog
         }
 
@@ -2426,9 +2330,7 @@ extension IntegrationSuite {
     func testPodHotplugPreservesRunningWorkload() async throws {
         let id = "test-pod-hotplug-preserves-running-workload"
         let bs = try await bootstrap(id)
-        let pod = try LinuxPod(id, vmm: bs.vmm) { config in
-            config.cpus = 4
-            config.memoryInBytes = 1024.mib()
+        let pod = try LinuxPod(id, vmm: bs.vmm, vm: VMResources(cpus: 4, memoryInBytes: 1024.mib())) { config in
             config.bootLog = bs.bootLog
             config.extensions.append(
                 VZPreexposedDirectoryShare(roots: [Self.testDir])
@@ -2499,6 +2401,76 @@ extension IntegrationSuite {
             throw IntegrationError.assert(
                 msg: "running workload status \(stableStatus), seed status \(seedStatus)"
             )
+        }
+    }
+    #endif
+
+    #if os(Linux)
+    /// Attach a tmpfs pod volume to a running pod VM after create(), then add
+    /// two containers that share it: one writes a file, the other reads it
+    /// back from a different path. CH-only: adding a container after create()
+    /// hotplugs its rootfs, which VZ cannot do.
+    func testPodAttachTmpfsVolume() async throws {
+        let id = "test-pod-attach-tmpfs-volume"
+        let bs = try await bootstrap(id)
+
+        let pod = try LinuxPod(id, vmm: bs.vmm, vm: .default) { config in
+            config.bootLog = bs.bootLog
+        }
+
+        try await pod.addContainer("seed", rootfs: try cloneRootfs(bs.rootfs, testID: id, containerID: "seed")) { config in
+            config.process.arguments = ["/bin/sleep", "infinity"]
+        }
+
+        try await pod.create()
+        try await pod.attachVolume(.init(name: "late", source: .tmpfs(sizeBytes: 128.mib()), format: "tmpfs"))
+
+        let writerBuffer = BufferWriter()
+        try await pod.addContainer("writer", rootfs: try cloneRootfs(bs.rootfs, testID: id, containerID: "writer")) { config in
+            config.process.arguments = ["/bin/sh", "-c", "echo bar > /late/foo && grep /late /proc/mounts"]
+            config.process.stdout = writerBuffer
+            config.mounts.append(.sharedMount(name: "late", destination: "/late"))
+        }
+
+        let readerBuffer = BufferWriter()
+        try await pod.addContainer("reader", rootfs: try cloneRootfs(bs.rootfs, testID: id, containerID: "reader")) { config in
+            config.process.arguments = ["/bin/sh", "-c", "cat /also-late/foo"]
+            config.process.stdout = readerBuffer
+            config.mounts.append(.sharedMount(name: "late", destination: "/also-late"))
+        }
+
+        do {
+            try await pod.startContainer("writer")
+            let writerStatus = try await pod.waitContainer("writer")
+            guard writerStatus.exitCode == 0 else {
+                throw IntegrationError.assert(msg: "writer exited with status \(writerStatus)")
+            }
+
+            try await pod.startContainer("reader")
+            let readerStatus = try await pod.waitContainer("reader")
+            guard readerStatus.exitCode == 0 else {
+                throw IntegrationError.assert(msg: "reader exited with status \(readerStatus)")
+            }
+
+            try await pod.stop()
+        } catch {
+            try? await pod.stop()
+            throw error
+        }
+
+        let writerOut = String(data: writerBuffer.data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard writerOut.contains("tmpfs /late tmpfs") else {
+            throw IntegrationError.assert(msg: "attached volume /late is not backed by tmpfs: \(writerOut)")
+        }
+        // tmpfs reports its size in /proc/mounts in kibibytes with a trailing 'k'.
+        let expectedSizeKiB: UInt64 = 128 * 1024
+        guard writerOut.contains("size=\(expectedSizeKiB)k") else {
+            throw IntegrationError.assert(msg: "attached tmpfs is not of expected size (\(expectedSizeKiB)k): \(writerOut)")
+        }
+
+        let readerOut = String(data: readerBuffer.data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard readerOut == "bar" else {
+            throw IntegrationError.assert(msg: "reader: expected 'bar', got '\(readerOut)'")
         }
     }
     #endif

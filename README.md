@@ -37,6 +37,13 @@ in `container-compose`'s [README](https://github.com/stephenlclarke/container-co
 [STATUS.md](https://github.com/stephenlclarke/container-compose/blob/main/docs/project/STATUS.md),
 and [BUILD.md](https://github.com/stephenlclarke/container-compose/blob/main/docs/guides/BUILD.md).
 
+Archive extraction batches input in 4 MiB blocks and reuses parsed directory
+components during secure traversal. Sparse files and deferred directory metadata
+remain supported. Main-branch publication builds the Linux guest in release
+mode; pull-request validation retains debug guests. See the [performance change](docs/PR-runtime-performance.md).
+
+The guest command helper links shared OS, network and cgroup contracts directly, so guest server changes no longer rebuild it. This reduces its optimized ARM64 binary size by 16%; runtime latency is unchanged in the paired tests. See the [dependency change](docs/PR-vmexec-dependencies.md).
+
 Containerization provides APIs to:
 
 - [Manage OCI images](./Sources/ContainerizationOCI/).
