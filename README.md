@@ -37,6 +37,12 @@ in `container-compose`'s [README](https://github.com/stephenlclarke/container-co
 [STATUS.md](https://github.com/stephenlclarke/container-compose/blob/main/docs/project/STATUS.md),
 and [BUILD.md](https://github.com/stephenlclarke/container-compose/blob/main/docs/guides/BUILD.md).
 
+For a tested fork commit, download the guest filesystem from its
+`guest-runtime-<full-commit-sha>` [release](https://github.com/stephenlclarke/containerization/releases).
+Download all four assets into one directory and run `shasum -a 256 -c SHA256SUMS`.
+Use the image digest in `guest-runtime.json` when pinning the VM image.
+These assets contain the guest runtime, not the host Swift SDK.
+
 Archive extraction batches input in 4 MiB blocks and reuses parsed directory
 components during secure traversal. Sparse files and deferred directory metadata
 remain supported. Main-branch publication builds the Linux guest in release

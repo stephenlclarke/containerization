@@ -1,0 +1,86 @@
+name: Publish tested fork guest assets
+on:
+  workflow_run:
+    workflows: ["Build containerization", "Linux build", "SonarQube"]
+    types: [completed]
+    branches: [main]
+
+permissions: {}
+concurrency:
+  group: guest-assets-${{ github.event.workflow_run.head_sha }}
+  cancel-in-progress: false
+
+jobs:
+  qualify:
+    if: >-
+      github.repository == 'stephenlclarke/containerization' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      build: ${{ steps.gates.outputs.build }}
+    steps:
+      - id: gates
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          for spec in 'containerization-build.yml|containerization / Build and Test repo' 'linux-build.yml|Linux compile check' 'sonar.yml|Analyze Swift'; do
+            workflow=${spec%%|*}
+            job=${spec#*|}
+            run=$(gh run list -R "$GITHUB_REPOSITORY" -w "$workflow" --commit "$SHA" \
+              --branch main --event push --limit 1 --json databaseId,conclusion)
+            if ! jq -e '.[0].conclusion == "success"' <<< "$run" >/dev/null; then
+              echo "Not publishing: $workflow has not passed at $SHA"
+              exit 0
+            fi
+            id=$(jq -er '.[0].databaseId' <<< "$run")
+            gh run view "$id" -R "$GITHUB_REPOSITORY" --json jobs |
+              jq -e --arg name "$job" 'any(.jobs[]; .name == $name and .conclusion == "success")' >/dev/null
+            if [[ $workflow == containerization-build.yml ]]; then build=$id; fi
+          done
+          echo "build=$build" >> "$GITHUB_OUTPUT"
+
+  publish:
+    needs: qualify
+    if: needs.qualify.outputs.build != ''
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      BUILD: ${{ needs.qualify.outputs.build }}
+      SHA: ${{ github.event.workflow_run.head_sha }}
+    steps:
+      - name: Promote the tested guest filesystem and image reference
+        run: |
+          set -euo pipefail
+          tag="guest-runtime-$SHA"
+          if gh release view "$tag" -R "$GITHUB_REPOSITORY" --json isDraft,assets > existing.json; then
+            jq -e '.isDraft == false and ([.assets[].name] | sort) ==
+              ["SHA256SUMS", "guest-runtime.json", "init.rootfs.tar.gz", "initfs.ext4"]' existing.json >/dev/null
+            exit 0
+          fi
+          gh run download "$BUILD" -R "$GITHUB_REPOSITORY" -n initfs -D guest
+          cd guest
+          test -s initfs.ext4
+          test -s init.rootfs.tar.gz
+          repository="$GITHUB_REPOSITORY/vminit"
+          token=$(curl -fsS "https://ghcr.io/token?service=ghcr.io&scope=repository:$repository:pull" | jq -er .token)
+          digest=$(curl -fsSI -H "Authorization: Bearer $token" -H 'Accept: application/vnd.oci.image.index.v1+json' \
+            "https://ghcr.io/v2/$repository/manifests/$SHA" |
+            awk 'tolower($1) == "docker-content-digest:" {gsub(/\r/, "", $2); print $2}')
+          [[ $digest =~ ^sha256:[0-9a-f]{64}$ ]]
+          jq -n --arg source "$SHA" --arg image "ghcr.io/$repository@$digest" \
+            --arg build "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$BUILD" \
+            '{source: $source, image: $image, build: $build}' > guest-runtime.json
+          sha256sum initfs.ext4 init.rootfs.tar.gz guest-runtime.json > SHA256SUMS
+          gh release create "$tag" -R "$GITHUB_REPOSITORY" --target "$SHA" --prerelease --latest=false \
+            --title "Guest runtime $SHA" --notes "Guest filesystem from build $BUILD. Verify with sha256sum -c SHA256SUMS. Pull the image by digest from guest-runtime.json." \
+            initfs.ext4 init.rootfs.tar.gz guest-runtime.json SHA256SUMS
