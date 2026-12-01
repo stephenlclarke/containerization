@@ -37,6 +37,8 @@ final class CommandWaitAsyncTests {
     func poolStaysResponsiveWithManyWaiters() async throws {
         let childCount = max(50, 4 * ProcessInfo.processInfo.processorCount)
         let input = Pipe()
+        // Only the parent owns the writer that releases all readers at EOF.
+        try input.setCloexec()
         var commands: [Command] = []
         var launchError: (any Error)?
         do {
