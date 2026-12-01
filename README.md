@@ -51,6 +51,8 @@ Fork CI also stages an offline `guest-runc.oci.tar` candidate. It contains
 the same ARM64 `vminitd` and `vmexec` as the default guest, plus the checksum-pinned
 `/sbin/runc`. The default guest does not contain runc. The hosted checks compare
 the packaged binaries and verify the OCI image against the original root filesystem.
+The candidate includes a [source companion](docs/release/runc-sources.md)
+and checksums for the image and the companion files.
 This CI artefact is not a registry push, a released dependency, or evidence that
 the native VM tests passed. Do not use it as a release pin.
 

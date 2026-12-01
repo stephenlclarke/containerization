@@ -227,12 +227,40 @@ jobs:
             .os == "linux" and .architecture == "arm64" and .rootfs.diff_ids == [$diff] and
             .config.Labels["org.opencontainers.image.revision"] == $sha' >/dev/null
 
+      - name: Bind the upstream runc sources to the packaged binary
+        if: github.repository == 'stephenlclarke/containerization'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir runc-source
+          cp docs/release/runc-v1.5.1.sha256 runc-source/UPSTREAM.sha256
+          cp docs/release/runc-sources.md runc-source/README.md
+          (
+            cd runc-source
+            tar -xzOf ../bin/init.runc.rootfs.tar.gz ./sbin/runc > runc.arm64
+            for name in runc-1.5.1.tar.xz libseccomp-2.6.0.tar.gz libpathrs-0.2.5.tar.xz; do
+              curl --proto '=https' --proto-redir '=https' --fail --silent --show-error --location --retry 3 \
+                "https://github.com/opencontainers/runc/releases/download/v1.5.1/$name" -o "$name"
+            done
+            shasum -a 256 -c UPSTREAM.sha256
+            tar -xOf runc-1.5.1.tar.xz runc-1.5.1/LICENSE > LICENSE.runc
+            tar -xOf runc-1.5.1.tar.xz runc-1.5.1/NOTICE > NOTICE.runc
+            test -s LICENSE.runc
+            test -s NOTICE.runc
+            rm runc.arm64
+          )
+          shasum -a 256 guest-runc.oci.tar runc-source/* > GUEST-RUNC.sha256
+          shasum -a 256 -c GUEST-RUNC.sha256
+
       - name: Retain the runc candidate for qualification, not publication
         if: github.repository == 'stephenlclarke/containerization'
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: guest-runc-candidate-${{ github.sha }}
-          path: guest-runc.oci.tar
+          path: |
+            guest-runc.oci.tar
+            GUEST-RUNC.sha256
+            runc-source/
           if-no-files-found: error
           retention-days: 14
 
