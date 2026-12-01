@@ -14,7 +14,7 @@
 // limitations under the License.
 //===----------------------------------------------------------------------===//
 
-import ContainerizationArchive
+import CArchive
 import ContainerizationError
 import ContainerizationOCI
 import Crypto
@@ -85,26 +85,14 @@ extension InitImage {
     }
 
     private static func uncompressedLayerDigest(at url: URL) throws -> String {
-        let reader = try ArchiveReader(format: .raw, filter: .gzip, file: url)
-        var iterator = reader.makeStreamingIterator()
-        guard let (_, stream) = iterator.next() else {
-            try reader.throwIfStreamFailed()
-            throw ContainerizationError(.invalidArgument, message: "missing gzip layer content")
-        }
         var hasher = SHA256()
-        var bytes = [UInt8](repeating: 0, count: 64 * 1024)
-        try bytes.withUnsafeMutableBufferPointer { buffer in
-            guard let base = buffer.baseAddress else {
-                throw ContainerizationError(.internalError, message: "missing digest buffer")
+        let status = withUnsafeMutablePointer(to: &hasher) { pointer in
+            containerization_read_gzip(url.path, pointer) { context, bytes, count in
+                context?.assumingMemoryBound(to: SHA256.self).pointee.update(data: UnsafeRawBufferPointer(start: bytes, count: count))
             }
-            while true {
-                let count = stream.read(base, maxLength: buffer.count)
-                guard count >= 0 else {
-                    throw ContainerizationError(.invalidArgument, message: "cannot decompress rootfs layer")
-                }
-                if count == 0 { break }
-                hasher.update(data: UnsafeRawBufferPointer(start: base, count: count))
-            }
+        }
+        guard status == 0 else {
+            throw ContainerizationError(.invalidArgument, message: "cannot read gzip rootfs layer (zlib status \(status))")
         }
         return hasher.finalize().digestString
     }

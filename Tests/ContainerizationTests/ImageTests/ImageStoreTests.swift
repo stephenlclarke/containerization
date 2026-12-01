@@ -93,9 +93,17 @@ public class ImageStoreTests: ContainsAuth {
         #expect(manifest.layers.map(\.digest) == [SHA256.hash(data: compressed).digestString])
     }
 
-    @Test func initImageRejectsTruncatedGzipLayer() async throws {
-        let url = self.dir.appendingPathComponent("truncated.tar.gz")
-        try Data([0x1f, 0x8b, 0x08]).write(to: url)
+    @Test(arguments: [
+        [UInt8]("not gzip".utf8),
+        [0x1f, 0x8b, 0x08],
+        // Empty deflate stream with its gzip trailer missing.
+        [0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 255, 3, 0],
+        // Complete member, but the CRC32 of empty input must be zero.
+        [0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 255, 3, 0, 1, 0, 0, 0, 0, 0, 0, 0],
+    ])
+    func initImageRejectsInvalidGzipLayer(bytes: [UInt8]) async throws {
+        let url = self.dir.appendingPathComponent("\(UUID().uuidString).tar.gz")
+        try Data(bytes).write(to: url)
         await #expect(throws: (any Error).self) {
             try await InitImage.create(reference: "test.local/guest:truncated", rootfs: url, platform: .current, imageStore: self.store, contentStore: self.store.contentStore)
         }
