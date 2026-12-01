@@ -13,8 +13,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# Builds the guest init filesystem (initfs.ext4) — and optionally a rootfs
-# tar.gz for OCI image creation — from the compiled vminitd/vmexec binaries.
+# Builds the guest init filesystem (initfs.ext4), a tar.gz for OCI image
+# creation, or both, from the compiled vminitd/vmexec binaries.
 #
 # Runs INSIDE the Linux dev container (invoked by the root Makefile's `init`
 # target via linux_run on macOS, or directly on Linux). A real loop mount is
@@ -33,7 +33,7 @@
 set -euo pipefail
 
 usage() {
-    echo "usage: $0 --vminitd PATH --vmexec PATH --ext4 OUT.ext4 [--tar OUT.tar.gz] [--runc PATH] [--size 512M]" >&2
+    echo "usage: $0 --vminitd PATH --vmexec PATH [--ext4 OUT.ext4] [--tar OUT.tar.gz] [--runc PATH] [--size 512M] (at least one output required)" >&2
     exit 2
 }
 
@@ -55,7 +55,8 @@ while [ $# -gt 0 ]; do
     esac
 done
 
-[ -n "$VMINITD" ] && [ -n "$VMEXEC" ] && [ -n "$EXT4" ] || usage
+[ -n "$VMINITD" ] && [ -n "$VMEXEC" ] || usage
+[ -n "$EXT4" ] || [ -n "$TAR" ] || usage
 [ -f "$VMINITD" ] || { echo "ERROR: vminitd not found: $VMINITD" >&2; exit 1; }
 [ -f "$VMEXEC" ]  || { echo "ERROR: vmexec not found: $VMEXEC"   >&2; exit 1; }
 [ -z "$RUNC" ] || [ -f "$RUNC" ] || { echo "ERROR: runc not found: $RUNC" >&2; exit 1; }
@@ -87,6 +88,17 @@ ln -sf ../run/etc/resolv.conf "$STAGING/etc/resolv.conf"
 # NIOSSL needs a system CA path to build any TLS context.
 mkdir -p "$STAGING/etc/ssl/certs"
 
+write_tar() {
+    mkdir -p "$(dirname "$TAR")"
+    rm -f "$TAR"
+    tar -czf "$TAR" -C "$STAGING" .
+    echo "==> wrote rootfs tar $TAR"
+}
+if [ -z "$EXT4" ]; then
+    write_tar
+    exit 0
+fi
+
 mkdir -p "$(dirname "$EXT4")"
 rm -f "$EXT4"
 truncate -s "$SIZE" "$EXT4"
@@ -110,9 +122,4 @@ else
 fi
 echo "==> wrote initfs $EXT4"
 
-if [ -n "$TAR" ]; then
-    mkdir -p "$(dirname "$TAR")"
-    rm -f "$TAR"
-    tar -czf "$TAR" -C "$STAGING" .
-    echo "==> wrote rootfs tar $TAR"
-fi
+if [ -n "$TAR" ]; then write_tar; fi
