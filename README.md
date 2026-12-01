@@ -37,6 +37,16 @@ in `container-compose`'s [README](https://github.com/stephenlclarke/container-co
 [STATUS.md](https://github.com/stephenlclarke/container-compose/blob/main/docs/project/STATUS.md),
 and [BUILD.md](https://github.com/stephenlclarke/container-compose/blob/main/docs/guides/BUILD.md).
 
+For a tested fork commit, download the guest filesystem from its
+`guest-runtime-<full-commit-sha>` [release](https://github.com/stephenlclarke/containerization/releases).
+Download all five assets into one directory and run `shasum -a 256 -c SHA256SUMS`.
+Use `vminit.oci.tar` directly when an offline image is required. Its Compose
+and commit-specific references identify the registry digest in `guest-runtime.json`.
+Before pinning, check that the publication workflow passed for that commit.
+It downloads the release assets and compares them with the tested build.
+A retry reports mismatched assets without replacing them.
+These assets contain the guest runtime, not the host Swift SDK.
+
 Archive extraction batches input in 4 MiB blocks and reuses parsed directory
 components during secure traversal. Sparse files and deferred directory metadata
 remain supported. Main-branch publication builds the Linux guest in release
