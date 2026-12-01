@@ -14,8 +14,10 @@
 // limitations under the License.
 //===----------------------------------------------------------------------===//
 
+import ContainerizationArchive
 import ContainerizationError
 import ContainerizationOCI
+import Crypto
 import Foundation
 
 /// Data representing the image to use as the root filesystem for a virtual machine.
@@ -53,10 +55,9 @@ extension InitImage {
             var result = try writer.create(from: rootfs)
             let layerDescriptor = Descriptor(mediaType: ContainerizationOCI.MediaTypes.imageLayerGzip, digest: result.digest.digestString, size: result.size)
 
-            // TODO: compute and fill in the correct diffID for the above layer
-            // We currently put in the sha of the fully compressed layer, this needs to be replaced with
-            // the sha of the uncompressed layer.
-            let rootfsConfig = ContainerizationOCI.Rootfs(type: "layers", diffIDs: [result.digest.digestString])
+            // Hash the staged blob so the DiffID describes the same bytes we publish.
+            let diffID = try uncompressedLayerDigest(at: dir.appendingPathComponent(result.digest.encoded))
+            let rootfsConfig = ContainerizationOCI.Rootfs(type: "layers", diffIDs: [diffID])
             let runtimeConfig = ContainerizationOCI.ImageConfig(labels: labels)
             let imageConfig = ContainerizationOCI.Image(architecture: platform.architecture, os: platform.os, config: runtimeConfig, rootfs: rootfsConfig)
             result = try writer.create(from: imageConfig)
@@ -81,5 +82,30 @@ extension InitImage {
         let description = Image.Description(reference: reference, descriptor: indexDescriptor)
         let image = try await imageStore.create(description: description)
         return InitImage(image: image)
+    }
+
+    private static func uncompressedLayerDigest(at url: URL) throws -> String {
+        let reader = try ArchiveReader(format: .raw, filter: .gzip, file: url)
+        var iterator = reader.makeStreamingIterator()
+        guard let (_, stream) = iterator.next() else {
+            try reader.throwIfStreamFailed()
+            throw ContainerizationError(.invalidArgument, message: "missing gzip layer content")
+        }
+        var hasher = SHA256()
+        var bytes = [UInt8](repeating: 0, count: 64 * 1024)
+        try bytes.withUnsafeMutableBufferPointer { buffer in
+            guard let base = buffer.baseAddress else {
+                throw ContainerizationError(.internalError, message: "missing digest buffer")
+            }
+            while true {
+                let count = stream.read(base, maxLength: buffer.count)
+                guard count >= 0 else {
+                    throw ContainerizationError(.invalidArgument, message: "cannot decompress rootfs layer")
+                }
+                if count == 0 { break }
+                hasher.update(data: UnsafeRawBufferPointer(start: base, count: count))
+            }
+        }
+        return hasher.finalize().digestString
     }
 }
