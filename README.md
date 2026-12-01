@@ -47,6 +47,13 @@ It downloads the release assets and compares them with the tested build.
 A retry reports mismatched assets without replacing them.
 These assets contain the guest runtime, not the host Swift SDK.
 
+Fork CI also stages an offline `guest-runc.oci.tar` candidate. It contains
+the same ARM64 `vminitd` and `vmexec` as the default guest, plus the checksum-pinned
+`/sbin/runc`. The default guest does not contain runc. The hosted checks compare
+the packaged binaries and verify the OCI image against the original root filesystem.
+This CI artefact is not a registry push, a released dependency, or evidence that
+the native VM tests passed. Do not use it as a release pin.
+
 Archive extraction batches input in 4 MiB blocks and reuses parsed directory
 components during secure traversal. Sparse files and deferred directory metadata
 remain supported. Main-branch publication builds the Linux guest in release

@@ -82,6 +82,38 @@ jobs:
       - name: Build initfs.ext4
         run: ./scripts/build-initfs.sh --vminitd vminitd/bin/vminitd --vmexec vminitd/bin/vmexec --ext4 bin/initfs.ext4 --tar bin/init.rootfs.tar.gz
 
+      - name: Stage and check the optional arm64 runc guest
+        if: github.repository == 'stephenlclarke/containerization'
+        shell: bash
+        run: |
+          set -euo pipefail
+          make fetch-runc KERNEL_ARCH=arm64
+          runc_tar=bin/init.runc.rootfs.tar.gz
+          ./scripts/build-initfs.sh --vminitd vminitd/bin/vminitd --vmexec vminitd/bin/vmexec --tar "$runc_tar" --runc bin/runc-arm64
+          tar -tzf bin/init.rootfs.tar.gz > base.members
+          if grep -Fxq './sbin/runc' base.members; then echo 'unexpected runc in base guest' >&2; exit 1; fi
+          check_member() {
+            test -s "$3"
+            local actual expected
+            actual=$(tar -xzOf "$1" "./sbin/$2" | sha256sum | cut -d' ' -f1)
+            expected=$(sha256sum "$3" | cut -d' ' -f1)
+            test "$actual" = "$expected"
+          }
+          for executable in vminitd vmexec; do
+            check_member bin/init.rootfs.tar.gz "$executable" "vminitd/bin/$executable"
+            check_member "$runc_tar" "$executable" "vminitd/bin/$executable"
+          done
+          check_member "$runc_tar" runc bin/runc-arm64
+
+      - name: Transfer the runc rootfs separately from the default guest
+        if: github.repository == 'stephenlclarke/containerization'
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: runc-rootfs
+          path: bin/init.runc.rootfs.tar.gz
+          if-no-files-found: error
+          retention-days: 7
+
       - name: Upload guest initfs
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f  # v6
         with:
@@ -157,6 +189,52 @@ jobs:
           REGISTRY_USERNAME: >-
             ${{ (inputs.release || (github.event_name == 'push'
             && github.ref == 'refs/heads/main')) && github.actor || '' }}
+
+      - name: Download the checked runc rootfs
+        if: github.repository == 'stephenlclarke/containerization'
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: runc-rootfs
+          path: bin
+
+      - name: Export and check the offline runc guest candidate
+        if: github.repository == 'stephenlclarke/containerization'
+        shell: bash
+        run: |
+          set -euo pipefail
+          ref="ghcr.io/$GITHUB_REPOSITORY/vminit-runc:$GITHUB_SHA"
+          rootfs=bin/init.runc.rootfs.tar.gz
+          bin/cctl rootfs create --platform-string linux/arm64 --image "$ref" \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" "$rootfs"
+          bin/cctl images save "$ref" -o guest-runc.oci.tar
+          member=$(tar -tf guest-runc.oci.tar | awk '$0 == "index.json" || $0 == "./index.json"')
+          blob() {
+            [[ $1 =~ ^sha256:[0-9a-f]{64}$ ]] || return 1
+            tar -xOf guest-runc.oci.tar "${member%index.json}blobs/sha256/${1#sha256:}"
+          }
+          index=$(tar -xOf guest-runc.oci.tar "$member" | jq -er --arg ref "$ref" '
+            .manifests | select(length == 1) | .[0] | select(.annotations["org.opencontainers.image.ref.name"] == $ref) | .digest')
+          manifest=$(blob "$index" | jq -er '.manifests | select(length == 1) | .[0].digest')
+          config=$(blob "$manifest" | jq -er '.config.digest')
+          layer=$(blob "$manifest" | jq -er '.layers | select(length == 1) | .[0].digest')
+          for descriptor in "$index" "$manifest" "$config" "$layer"; do
+            test "$(blob "$descriptor" | shasum -a 256 | cut -d' ' -f1)" = "${descriptor#sha256:}"
+          done
+          test "sha256:$(shasum -a 256 "$rootfs" | cut -d' ' -f1)" = "$layer"
+          diff_id=$(gzip -dc "$rootfs" | shasum -a 256 | cut -d' ' -f1)
+          blob "$config" | jq -e --arg diff "sha256:$diff_id" --arg sha "$GITHUB_SHA" '
+            .os == "linux" and .architecture == "arm64" and .rootfs.diff_ids == [$diff] and
+            .config.Labels["org.opencontainers.image.revision"] == $sha' >/dev/null
+
+      - name: Retain the runc candidate for qualification, not publication
+        if: github.repository == 'stephenlclarke/containerization'
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: guest-runc-candidate-${{ github.sha }}
+          path: guest-runc.oci.tar
+          if-no-files-found: error
+          retention-days: 14
 
       - name: Export the fork consumer image without a mutable latest alias
         if: github.repository == 'stephenlclarke/containerization'
