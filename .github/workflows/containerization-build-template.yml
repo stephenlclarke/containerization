@@ -158,6 +158,29 @@ jobs:
             ${{ (inputs.release || (github.event_name == 'push'
             && github.ref == 'refs/heads/main')) && github.actor || '' }}
 
+      - name: Export the fork consumer image without a mutable latest alias
+        if: github.repository == 'stephenlclarke/containerization'
+        shell: bash
+        run: |
+          set -euo pipefail
+          source_ref="ghcr.io/$GITHUB_REPOSITORY/vminit:$GITHUB_SHA"
+          bin/cctl images tag vminit:latest vminit:container-compose
+          bin/cctl images tag vminit:latest "$source_ref"
+          bin/cctl images save vminit:container-compose "$source_ref" -o vminit.oci.tar
+          member=$(tar -tf vminit.oci.tar | awk '$0 == "index.json" || $0 == "./index.json"')
+          tar -xOf vminit.oci.tar "$member" | jq -e --arg ref "$source_ref" '
+            .manifests | length == 2 and
+            (map(.annotations["org.opencontainers.image.ref.name"]) | sort) == ([$ref, "vminit:container-compose"] | sort) and
+            (map(.digest) | unique | length == 1)' >/dev/null
+
+      - name: Retain the consumer image from the tested main build
+        if: github.repository == 'stephenlclarke/containerization' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f  # v6
+        with:
+          name: consumer-vminit-${{ github.sha }}
+          path: vminit.oci.tar
+          if-no-files-found: error
+
       - name: Create publication image tar
         if: >-
           ${{ (inputs.release && github.repository == 'apple/containerization')

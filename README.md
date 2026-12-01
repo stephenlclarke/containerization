@@ -39,10 +39,11 @@ and [BUILD.md](https://github.com/stephenlclarke/container-compose/blob/main/doc
 
 For a tested fork commit, download the guest filesystem from its
 `guest-runtime-<full-commit-sha>` [release](https://github.com/stephenlclarke/containerization/releases).
-Download all four assets into one directory and run `shasum -a 256 -c SHA256SUMS`.
-Use the image digest in `guest-runtime.json` when pinning the VM image.
+Download all five assets into one directory and run `shasum -a 256 -c SHA256SUMS`.
+Use `vminit.oci.tar` directly when an offline image is required. Its Compose
+and commit-specific references identify the registry digest in `guest-runtime.json`.
 Before pinning, check that the publication workflow passed for that commit.
-It downloads all four release assets and compares them with the tested build.
+It downloads the release assets and compares them with the tested build.
 A retry reports mismatched assets without replacing them.
 These assets contain the guest runtime, not the host Swift SDK.
 
