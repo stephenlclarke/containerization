@@ -152,4 +152,10 @@ jobs:
         run: make -C vminitd
 
       - name: Run unit tests
-        run: swift test --disable-automatic-resolution -Xswiftc -warnings-as-errors
+        run: |
+          # This test measures scheduler latency. Run it without competing suites.
+          filter='CommandWaitAsyncTests/poolStaysResponsiveWithManyWaiters'
+          swift test --disable-automatic-resolution -Xswiftc -warnings-as-errors --filter "$filter" 2>&1 | tee "$RUNNER_TEMP/scheduler-test.log"
+          grep -F 'poolStaysResponsiveWithManyWaiters() passed' "$RUNNER_TEMP/scheduler-test.log"
+          swift test --skip-build --skip "$filter"
+        shell: bash
