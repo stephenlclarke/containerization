@@ -20,6 +20,15 @@
 import Foundation
 import Testing
 
+private var hostedKeychainTestsEnabled: Bool {
+    ProcessInfo.processInfo.environment["GITHUB_ACTIONS"] == "true"
+        && ProcessInfo.processInfo.environment["RUNNER_ENVIRONMENT"] == "github-hosted"
+        && !FileManager.default.fileExists(
+            atPath: FileManager.default.homeDirectoryForCurrentUser
+                .appendingPathComponent(".config/container-stack/pause-host-tests").path)
+}
+
+@Suite(.enabled(if: hostedKeychainTestsEnabled))
 struct KeychainQueryTests {
     let securityDomain = "com.example.container-testing-keychain"
     let hostname = "testing-keychain.example.com"
@@ -27,7 +36,7 @@ struct KeychainQueryTests {
 
     let kq = KeychainQuery()
 
-    @Test(.enabled(if: !isCI))
+    @Test
     func `keychain query`() throws {
         defer { try? kq.delete(securityDomain: securityDomain, hostname: hostname) }
 
@@ -40,11 +49,11 @@ struct KeychainQueryTests {
             #expect(result.username == username)
             #expect(result.password == "foobar")
         } catch KeychainQuery.Error.unhandledError(status: -25308) {
-            // ignore errSecInteractionNotAllowed
+            Issue.record("The hosted test keychain did not allow the save and fetch checks")
         }
     }
 
-    @Test(.enabled(if: !isCI))
+    @Test
     func list() throws {
         let hostname1 = "testing-1-keychain.example.com"
         let hostname2 = "testing-2-keychain.example.com"
@@ -70,13 +79,10 @@ struct KeychainQueryTests {
                 #expect(entry.username == username)
             }
         } catch KeychainQuery.Error.unhandledError(status: -25308) {
-            // ignore errSecInteractionNotAllowed
+            Issue.record("The hosted test keychain did not allow the list checks")
         }
     }
 
-    private static var isCI: Bool {
-        ProcessInfo.processInfo.environment["CI"] != nil
-    }
 }
 
 #endif
