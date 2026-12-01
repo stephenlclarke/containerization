@@ -153,7 +153,9 @@ jobs:
 
       - name: Run unit tests
         run: |
-          # This test measures scheduler latency. Run it without competing suites.
+          test "$GITHUB_ACTIONS" = true
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          # Require proof that the hosted stress case ran, then run the remaining suites.
           filter='CommandWaitAsyncTests/poolStaysResponsiveWithManyWaiters'
           swift test --disable-automatic-resolution -Xswiftc -warnings-as-errors --filter "$filter" 2>&1 | tee "$RUNNER_TEMP/scheduler-test.log"
           grep -F 'poolStaysResponsiveWithManyWaiters() passed' "$RUNNER_TEMP/scheduler-test.log"
