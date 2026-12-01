@@ -66,6 +66,8 @@ let package = Package(
         .target(
             name: "Containerization",
             dependencies: [
+                "CArchive",
+                .product(name: "Crypto", package: "swift-crypto"),
                 .product(name: "Logging", package: "swift-log"),
                 .product(name: "SystemPackage", package: "swift-system"),
                 .product(name: "GRPCCore", package: "grpc-swift-2"),
@@ -109,7 +111,7 @@ let package = Package(
         ),
         .testTarget(
             name: "ContainerizationUnitTests",
-            dependencies: ["Containerization", "CloudHypervisor"],
+            dependencies: ["Containerization", "CloudHypervisor", .product(name: "Crypto", package: "swift-crypto")],
             path: "Tests/ContainerizationTests",
             resources: [
                 .copy("ImageTests/Resources/scratch.tar"),

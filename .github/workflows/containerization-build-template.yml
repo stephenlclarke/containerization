@@ -173,6 +173,19 @@ jobs:
             (map(.annotations["org.opencontainers.image.ref.name"]) | sort) == ([$ref, "vminit:container-compose"] | sort) and
             (map(.digest) | unique | length == 1)' >/dev/null
 
+          # Read the exported archive and compare against the Linux job's rootfs.
+          blob() {
+            [[ $1 =~ ^sha256:[0-9a-f]{64}$ ]] || return 1
+            tar -xOf vminit.oci.tar "${member%index.json}blobs/sha256/${1#sha256:}"
+          }
+          index=$(tar -xOf vminit.oci.tar "$member" | jq -er '.manifests[0].digest')
+          manifest=$(blob "$index" | jq -er '.manifests | select(length == 1) | .[0].digest')
+          config=$(blob "$manifest" | jq -er '.config.digest')
+          layer=$(shasum -a 256 bin/init.rootfs.tar.gz | awk '{print "sha256:" $1}')
+          diff_id=$(gzip -dc bin/init.rootfs.tar.gz | shasum -a 256 | awk '{print "sha256:" $1}')
+          blob "$manifest" | jq -e --arg layer "$layer" '[.layers[].digest] == [$layer]' >/dev/null
+          blob "$config" | jq -e --arg id "$diff_id" '.rootfs.diff_ids == [$id]' >/dev/null
+
       - name: Retain the consumer image from the tested main build
         if: github.repository == 'stephenlclarke/containerization' && github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f  # v6

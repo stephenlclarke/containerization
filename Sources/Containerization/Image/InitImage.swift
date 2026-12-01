@@ -14,8 +14,10 @@
 // limitations under the License.
 //===----------------------------------------------------------------------===//
 
+import CArchive
 import ContainerizationError
 import ContainerizationOCI
+import Crypto
 import Foundation
 
 /// Data representing the image to use as the root filesystem for a virtual machine.
@@ -53,10 +55,9 @@ extension InitImage {
             var result = try writer.create(from: rootfs)
             let layerDescriptor = Descriptor(mediaType: ContainerizationOCI.MediaTypes.imageLayerGzip, digest: result.digest.digestString, size: result.size)
 
-            // TODO: compute and fill in the correct diffID for the above layer
-            // We currently put in the sha of the fully compressed layer, this needs to be replaced with
-            // the sha of the uncompressed layer.
-            let rootfsConfig = ContainerizationOCI.Rootfs(type: "layers", diffIDs: [result.digest.digestString])
+            // Hash the staged blob so the DiffID describes the same bytes we publish.
+            let diffID = try uncompressedLayerDigest(at: dir.appendingPathComponent(result.digest.encoded))
+            let rootfsConfig = ContainerizationOCI.Rootfs(type: "layers", diffIDs: [diffID])
             let runtimeConfig = ContainerizationOCI.ImageConfig(labels: labels)
             let imageConfig = ContainerizationOCI.Image(architecture: platform.architecture, os: platform.os, config: runtimeConfig, rootfs: rootfsConfig)
             result = try writer.create(from: imageConfig)
@@ -81,5 +82,18 @@ extension InitImage {
         let description = Image.Description(reference: reference, descriptor: indexDescriptor)
         let image = try await imageStore.create(description: description)
         return InitImage(image: image)
+    }
+
+    private static func uncompressedLayerDigest(at url: URL) throws -> String {
+        var hasher = SHA256()
+        let status = withUnsafeMutablePointer(to: &hasher) { pointer in
+            containerization_read_gzip(url.path, pointer) { context, bytes, count in
+                context?.assumingMemoryBound(to: SHA256.self).pointee.update(data: UnsafeRawBufferPointer(start: bytes, count: count))
+            }
+        }
+        guard status == 0 else {
+            throw ContainerizationError(.invalidArgument, message: "cannot read gzip rootfs layer (zlib status \(status))")
+        }
+        return hasher.finalize().digestString
     }
 }
