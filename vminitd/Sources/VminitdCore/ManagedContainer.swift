@@ -72,24 +72,29 @@ public actor ManagedContainer {
             cgroupsPath = "/container/\(id)"
         }
 
-        // An OCI runtime refuses a `net.*` sysctl unless the container's spec owns a
-        // network namespace, which none do here — containers share the VM's, which is
-        // how they get the pod's address. Apply those keys directly instead and hand
-        // the runtime only the rest. The remaining keys are ipc- or uts-namespaced and
-        // the spec does declare those, so the runtime accepts them.
         try Self.prepareSysctlsForRuntime(spec: &spec, ociRuntimePath: ociRuntimePath, log: log)
 
-        let bundle = try ContainerizationOCI.Bundle.create(
-            path: Self.craftBundlePath(id: id),
-            spec: spec
-        )
-        log.debug("created bundle with spec \(spec.redactingEnvironmentValues())")
+        // Subpath mounts point at staging binds from here on; delete() removes them.
+        try MountVolumeSubpaths.stage(id: id, spec: &spec, log: log)
 
-        let cgManager = Cgroup2Manager(
-            group: URL(filePath: cgroupsPath),
-            logger: log
-        )
-        try cgManager.create()
+        let bundle: ContainerizationOCI.Bundle
+        let cgManager: Cgroup2Manager
+        do {
+            bundle = try ContainerizationOCI.Bundle.create(
+                path: Self.craftBundlePath(id: id),
+                spec: spec
+            )
+            log.debug("created bundle with spec \(spec.redactingEnvironmentValues())")
+
+            cgManager = Cgroup2Manager(
+                group: URL(filePath: cgroupsPath),
+                logger: log
+            )
+            try cgManager.create()
+        } catch {
+            MountVolumeSubpaths.remove(id: id, log: log)
+            throw error
+        }
 
         do {
             try cgManager.toggleAllAvailableControllers(enable: true)
@@ -136,6 +141,7 @@ public actor ManagedContainer {
             self.log = log
         } catch {
             try? cgManager.delete()
+            MountVolumeSubpaths.remove(id: id, log: log)
             throw error
         }
     }
@@ -149,14 +155,12 @@ extension ManagedContainer {
         procSysRoot: URL = ManagedContainer.defaultProcSysRoot,
         log: Logger
     ) throws {
-        guard ociRuntimePath != nil, let sysctls = spec.linux?.sysctl, !sysctls.isEmpty else {
-            return
-        }
-        let networkKeys = sysctls.filter { $0.key.hasPrefix("net.") }
+        let networkKeys = vmNetworkSysctls(spec: spec, ociRuntimePath: ociRuntimePath)
         guard !networkKeys.isEmpty else { return }
 
         try Self.applyNetworkSysctls(networkKeys, procSysRoot: procSysRoot, log: log)
-        spec.linux?.sysctl = sysctls.filter { !$0.key.hasPrefix("net.") }
+        let remaining = spec.linux?.sysctl?.filter { !networkKeys.keys.contains($0.key) }
+        spec.linux?.sysctl = remaining
     }
 
     // removeCgroupWithRetry will remove a cgroup path handling EAGAIN and EBUSY errors and
@@ -315,6 +319,9 @@ extension ManagedContainer {
     }
 
     func delete() async throws {
+        // Runs even if a step below throws, so the staging binds never keep the volume busy.
+        defer { MountVolumeSubpaths.remove(id: self.id, log: self.log) }
+
         // Delete the init process if it's a RuncProcess
         try await self.initProcess.delete()
 
@@ -345,7 +352,7 @@ extension ManagedContainer {
 
     func filesystemStats(of mount: String) throws -> CZ_Statfs {
         var s = CZ_Statfs()
-        guard CZ_statfs(mount, &s) == 0 else {
+        guard unsafe CZ_statfs(mount, &s) == 0 else {
             throw ContainerizationError(
                 .internalError,
                 message: "statfs(\(mount)) failed: errno \(errno)"
@@ -396,12 +403,17 @@ extension ContainerizationOCI.Bundle {
 }
 
 extension ManagedContainer {
+    static func vmNetworkSysctls(spec: Spec, ociRuntimePath: String?) -> [String: String] {
+        guard ociRuntimePath != nil,
+            !(spec.linux?.namespaces.contains(where: { $0.type == .network }) ?? false)
+        else { return [:] }
+        return spec.linux?.sysctl?.filter { $0.key.hasPrefix("net.") } ?? [:]
+    }
+
     /// Writes `net.*` sysctls to the VM's own `/proc/sys`.
     ///
-    /// vminitd is PID 1 in the VM and nothing unshares a network namespace, so these
-    /// land in the namespace every container in the pod shares — the scope a pod-level
-    /// sysctl means. Values are written once per container that declares them, which is
-    /// idempotent.
+    /// The caller selects only workloads that use the VM network namespace.
+    /// Private and joined namespaces receive their settings through the OCI runtime.
     static func applyNetworkSysctls(
         _ sysctls: [String: String],
         procSysRoot: URL = ManagedContainer.defaultProcSysRoot,
@@ -415,23 +427,27 @@ extension ManagedContainer {
             let path = components.reduce(procSysRoot) { $0.appending(path: String($1)) }.path
             // Raw open/write rather than Data.write(to:): procfs rejects the
             // create-and-rename Foundation may use, and these are single-write files.
-            let fd = open(path, O_WRONLY, 0)
+            let fd = unsafe open(path, O_WRONLY, 0)
             let openErrno = errno
             if fd == -1 {
                 throw ContainerizationError(
                     .invalidArgument,
-                    message: "failed to open \(path) for sysctl \(key): \(String(cString: strerror(openErrno)))"
+                    message: unsafe "failed to open \(path) for sysctl \(key): \(String(cString: strerror(openErrno)))"
                 )
             }
             defer { close(fd) }
 
             let bytes = Array(value.utf8)
-            let written = bytes.withUnsafeBytes { write(fd, $0.baseAddress, bytes.count) }
+            #if compiler(>=6.4)
+            let written = bytes.withUnsafeBytes { unsafe write(fd, $0.baseAddress, bytes.count) }
+            #else
+            let written = unsafe bytes.withUnsafeBytes { unsafe write(fd, $0.baseAddress, bytes.count) }
+            #endif
             let writeErrno = errno
             if written != bytes.count {
                 throw ContainerizationError(
                     .invalidArgument,
-                    message: "failed to set sysctl \(key)=\(value): \(String(cString: strerror(writeErrno)))"
+                    message: unsafe "failed to set sysctl \(key)=\(value): \(String(cString: strerror(writeErrno)))"
                 )
             }
             log.debug("applied sysctl \(key)=\(value)")

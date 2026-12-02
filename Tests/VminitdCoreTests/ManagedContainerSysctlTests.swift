@@ -27,6 +27,22 @@ import Testing
 struct ManagedContainerSysctlTests {
     private let log = Logger(label: "ManagedContainerSysctlTests")
 
+    @Test(arguments: ["", "/proc/42/ns/net"])
+    func separateNetworkPreparationDoesNotWriteVMSettings(path: String) throws {
+        let root = try temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let file = root.appending(path: "net/ipv4/ip_forward")
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("0".utf8).write(to: file)
+        let settings = ["net.ipv4.ip_forward": "1", "kernel.shmmax": "1024"]
+        var spec = Spec(linux: Linux(sysctl: settings, namespaces: [.init(type: .network, path: path)]))
+
+        try ManagedContainer.prepareSysctlsForRuntime(spec: &spec, ociRuntimePath: "/sbin/runc", procSysRoot: root, log: log)
+
+        #expect(try String(contentsOf: file, encoding: .utf8) == "0")
+        #expect(spec.linux?.sysctl == settings)
+    }
+
     @Test func missingNetworkSysctlFailsBeforeBundleCreation() async throws {
         let suffix = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
         let id = "missing-network-sysctl-\(suffix)"
