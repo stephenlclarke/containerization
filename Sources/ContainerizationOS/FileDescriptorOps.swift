@@ -574,7 +574,7 @@ public enum FileDescriptorOps {
             return
         }
 
-        let componentFd = openat(fd.rawValue, currentComponent.string, O_NOFOLLOW | O_RDONLY | O_DIRECTORY)
+        let componentFd = openat(fd.rawValue, currentComponent.string, O_NOFOLLOW | O_RDONLY | O_DIRECTORY | O_CLOEXEC | resolveBeneathFlag)
         guard componentFd >= 0 else {
             switch errno {
             case ELOOP:

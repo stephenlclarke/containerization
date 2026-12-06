@@ -215,8 +215,8 @@ struct FileDescriptorPathSecureTests {
         #expect(!isDirectory.boolValue)
     }
 
-    @Test
-    func withOpenDirectoryTraversesExistingDirectories() async throws {
+    @Test(arguments: ["parent", "parent/child"])
+    func withOpenDirectoryTraversesExistingDirectories(path: String) async throws {
         let rootPath = try createTempDirectory()
         defer { try? FileManager.default.removeItem(atPath: rootPath.string) }
         try createEntries(rootPath: rootPath, entries: [.directory(path: "parent/child")], permissions: nil)
@@ -225,7 +225,10 @@ struct FileDescriptorPathSecureTests {
         defer { try? rootFd.close() }
 
         var opened = false
-        try FileDescriptorOps.withOpenDirectory(rootFd, FilePath("parent/child")) { _ in
+        try FileDescriptorOps.withOpenDirectory(rootFd, FilePath(path)) { directoryFd in
+            let flags = fcntl(directoryFd.rawValue, F_GETFD)
+            #expect(flags >= 0)
+            #expect(flags & FD_CLOEXEC != 0, "opened directory must be close-on-exec")
             opened = true
         }
         #expect(opened)
