@@ -50,7 +50,6 @@ SWIFT_SDK_CHECKSUM := d2078b69bdeb5c31202c10e9d8a11d6f66f82938b51a4b75f032ccb35c
 SWIFT_SDK_ARCHIVE := $(notdir $(SWIFT_SDK_URL))
 SWIFT_SDK_BUNDLE := $(basename $(basename $(SWIFT_SDK_ARCHIVE)))
 SWIFT_SDK_ID := $(basename $(SWIFT_SDK_BUNDLE))
-SWIFT_SDK_PATH := /tmp/$(SWIFT_SDK_ARCHIVE)
 
 # vminitd is built inside the Linux dev container (see the root Makefile's
 # `vminitd` target, which routes through `linux_run` on macOS), so `swift`
@@ -110,9 +109,7 @@ all:
 # does not need this target.
 linux-sdk:
 	@echo Installing Static Linux SDK...
-	@curl -L -o $(SWIFT_SDK_PATH) $(SWIFT_SDK_URL)
-	-@$(SWIFT) sdk install $(SWIFT_SDK_PATH) --checksum $(SWIFT_SDK_CHECKSUM)
-	@rm $(SWIFT_SDK_PATH)
+	@$(SWIFT) sdk install $(SWIFT_SDK_URL) --checksum $(SWIFT_SDK_CHECKSUM)
 
 .PHONY: clean
 clean:
