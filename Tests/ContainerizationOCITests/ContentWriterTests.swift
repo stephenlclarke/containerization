@@ -82,8 +82,10 @@ struct ContentWriterTests {
         try withTempDirectory { base in
             try withTempDirectory { src in
                 let count = 3 * 1024 * 1024 + 100
-                var bytes = [UInt8](repeating: 0, count: count)
-                arc4random_buf(&bytes, count)
+                var generator = SystemRandomNumberGenerator()
+                let bytes = (0..<count).map { _ in
+                    UInt8.random(in: .min ... .max, using: &generator)
+                }
                 let data = Data(bytes)
                 let sourceURL = try makeTempFile(in: src, data: data)
                 let writer = try ContentWriter(for: base)
