@@ -74,6 +74,34 @@ struct VsockProxyTests {
         #expect(received == payload)
     }
 
+    @Test func guestSocketCanBeStoppedAndRestarted() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let path = root.appending(path: "relay.sock")
+        let proxy = VsockProxy(
+            id: "restart", action: .dial, port: 0, path: path,
+            udsPerms: 0o660, udsUID: getuid(), udsGID: getgid()
+        )
+
+        for _ in 0..<2 {
+            try await proxy.start()
+            do {
+                try await proxy.start()
+                let attributes = try FileManager.default.attributesOfItem(atPath: path.path)
+                #expect(attributes[.type] as? FileAttributeType == .typeSocket)
+                #expect(attributes[.posixPermissions] as? Int == 0o660)
+                #expect(attributes[.ownerAccountID] as? UInt32 == getuid())
+                #expect(attributes[.groupOwnerAccountID] as? UInt32 == getgid())
+            } catch {
+                try? await proxy.close()
+                throw error
+            }
+            try await proxy.close()
+            try await proxy.close()
+            #expect(!FileManager.default.fileExists(atPath: path.path))
+        }
+    }
+
     @Test func rejectsRelayWhenOneSocketIsClosed() async throws {
         let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
