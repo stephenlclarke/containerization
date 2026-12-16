@@ -46,6 +46,9 @@ struct VsockProxyTests {
                 }
                 continuation.resume(
                     with: Result {
+                        guard ready.wait(timeout: .now() + 15) == .success else {
+                            throw RelayTestError.registrationTimedOut
+                        }
                         try Self.exchange(Data("request".utf8), from: client, to: server)
                         try Self.exchange(Data("reply".utf8), from: server, to: client)
                     })
