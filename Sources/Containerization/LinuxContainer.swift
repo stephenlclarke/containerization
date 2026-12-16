@@ -1015,21 +1015,27 @@ public final class LinuxContainer: Container, Sendable {
     /// A more traditional default set of mounts that OCI runtimes typically employ.
     public static func defaultOCIMounts() -> [Mount] {
         let defaultOptions = ["nosuid", "noexec", "nodev"]
-        return [
+        let stockDev = Self.defaultMounts().first(where: Self.isDevtmpfsOnDev)
+        let mounts: [Mount?] = [
             .any(type: "proc", source: "proc", destination: "/proc"),
-            .any(type: "tmpfs", source: "tmpfs", destination: "/dev", options: ["nosuid", "mode=755", "size=65536k"]),
+            stockDev.map { Self.ociDevMount(destination: $0.destination) },
             .any(type: "devpts", source: "devpts", destination: "/dev/pts", options: ["nosuid", "noexec", "newinstance", "gid=5", "mode=0620", "ptmxmode=0666"]),
             .any(type: "sysfs", source: "sysfs", destination: "/sys", options: defaultOptions),
             .any(type: "mqueue", source: "mqueue", destination: "/dev/mqueue", options: defaultOptions),
             .any(type: "tmpfs", source: "tmpfs", destination: "/dev/shm", options: defaultOptions + ["mode=1777", "size=65536k"]),
             .any(type: "cgroup2", source: "none", destination: "/sys/fs/cgroup", options: defaultOptions),
         ]
+        return mounts.compactMap { $0 }
     }
 
     /// The stock device mount is an absolute path with one component named dev.
     private static func isDevtmpfsOnDev(_ mount: Mount) -> Bool {
         let path = FilePath(mount.destination).lexicallyNormalized()
         return mount.type == "devtmpfs" && path.isAbsolute && path.removingRoot() == FilePath("dev")
+    }
+
+    private static func ociDevMount(destination: String) -> Mount {
+        .any(type: "tmpfs", source: "tmpfs", destination: destination, options: ["nosuid", "mode=755", "size=65536k"])
     }
 
     /// The mounts to attach to the VM and hand to the runtime, with `/dev`
@@ -1072,12 +1078,7 @@ public final class LinuxContainer: Container, Sendable {
                 )
                 continue
             }
-            mounts[index] = .any(
-                type: "tmpfs",
-                source: "tmpfs",
-                destination: FilePath(mounts[index].destination).lexicallyNormalized().string,
-                options: ["nosuid", "mode=755", "size=65536k"]
-            )
+            mounts[index] = Self.ociDevMount(destination: FilePath(mounts[index].destination).lexicallyNormalized().string)
         }
         return mounts
     }

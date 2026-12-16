@@ -33,6 +33,14 @@ import struct ContainerizationOCI.Spec
 
 struct LinuxContainerTests {
 
+    @Test func defaultOCIMountsKeepsTheDevicePathAndUsesTmpfs() throws {
+        let mounts = LinuxContainer.defaultOCIMounts()
+        let device = try #require(mounts.first { $0.destination == "/dev" })
+        #expect(device.type == "tmpfs")
+        #expect(device.options.contains("size=65536k"))
+        #expect(mounts.filter { $0.destination == "/dev" }.count == 1)
+    }
+
     @Test func copiesFileBytesAcrossChunksAndReportsDescriptorErrors() throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
