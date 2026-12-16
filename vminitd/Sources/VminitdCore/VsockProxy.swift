@@ -279,72 +279,74 @@ extension VsockProxy {
 
                 // Callbacks can read or close either socket, so finish both registrations first.
                 let registrationLock = Mutex(())
+                let clientEvent: @Sendable (Epoll.Mask) -> Void = { mask in
+                    registrationLock.withLock { _ in
+                        if mask.isHangup {
+                            eofFromServer = true
+                        }
+                        if (mask.readyToRead || mask.isHangup || mask.isRemoteHangup) && !eofFromClient {
+                            let (fromEof, toEof) = Self.transferData(
+                                fromFile: &clientFile,
+                                toFile: &serverFile,
+                                description: "readyToRead:toServer",
+                                log: self.log
+                            )
+                            eofFromClient = eofFromClient || fromEof
+                            eofFromServer = eofFromServer || toEof
+                        }
+
+                        if mask.readyToWrite && !eofFromServer {
+                            let (fromEof, toEof) = Self.transferData(
+                                fromFile: &serverFile,
+                                toFile: &clientFile,
+                                description: "readyToWrite:toClient",
+                                log: self.log
+                            )
+                            eofFromClient = eofFromClient || toEof
+                            eofFromServer = eofFromServer || fromEof
+                        }
+
+                        if eofFromClient && eofFromServer {
+                            return cleanup()
+                        }
+                    }
+                }
+                let serverEvent: @Sendable (Epoll.Mask) -> Void = { mask in
+                    registrationLock.withLock { _ in
+                        if mask.isHangup {
+                            eofFromClient = true
+                        }
+                        if (mask.readyToRead || mask.isHangup || mask.isRemoteHangup) && !eofFromServer {
+                            let (fromEof, toEof) = Self.transferData(
+                                fromFile: &serverFile,
+                                toFile: &clientFile,
+                                description: "readyToRead:toClient",
+                                log: self.log
+                            )
+                            eofFromClient = eofFromClient || toEof
+                            eofFromServer = eofFromServer || fromEof
+                        }
+
+                        if mask.readyToWrite && !eofFromClient {
+                            let (fromEof, toEof) = Self.transferData(
+                                fromFile: &clientFile,
+                                toFile: &serverFile,
+                                description: "readyToWrite:toServer",
+                                log: self.log
+                            )
+                            eofFromClient = eofFromClient || fromEof
+                            eofFromServer = eofFromServer || toEof
+                        }
+
+                        if eofFromClient && eofFromServer {
+                            return cleanup()
+                        }
+                    }
+                }
+
                 registrationLock.withLock { _ in
-                    try! ProcessSupervisor.default.registerFd(clientFile.fileDescriptor, mask: [.input, .output]) { mask in
-                        registrationLock.withLock { _ in
-                            if mask.isHangup {
-                                eofFromServer = true
-                            }
-                            if (mask.readyToRead || mask.isHangup || mask.isRemoteHangup) && !eofFromClient {
-                                let (fromEof, toEof) = Self.transferData(
-                                    fromFile: &clientFile,
-                                    toFile: &serverFile,
-                                    description: "readyToRead:toServer",
-                                    log: self.log
-                                )
-                                eofFromClient = eofFromClient || fromEof
-                                eofFromServer = eofFromServer || toEof
-                            }
-
-                            if mask.readyToWrite && !eofFromServer {
-                                let (fromEof, toEof) = Self.transferData(
-                                    fromFile: &serverFile,
-                                    toFile: &clientFile,
-                                    description: "readyToWrite:toClient",
-                                    log: self.log
-                                )
-                                eofFromClient = eofFromClient || toEof
-                                eofFromServer = eofFromServer || fromEof
-                            }
-
-                            if eofFromClient && eofFromServer {
-                                return cleanup()
-                            }
-                        }
-                    }
-
-                    try! ProcessSupervisor.default.registerFd(serverFile.fileDescriptor, mask: [.input, .output]) { mask in
-                        registrationLock.withLock { _ in
-                            if mask.isHangup {
-                                eofFromClient = true
-                            }
-                            if (mask.readyToRead || mask.isHangup || mask.isRemoteHangup) && !eofFromServer {
-                                let (fromEof, toEof) = Self.transferData(
-                                    fromFile: &serverFile,
-                                    toFile: &clientFile,
-                                    description: "readyToRead:toClient",
-                                    log: self.log
-                                )
-                                eofFromClient = eofFromClient || toEof
-                                eofFromServer = eofFromServer || fromEof
-                            }
-
-                            if mask.readyToWrite && !eofFromClient {
-                                let (fromEof, toEof) = Self.transferData(
-                                    fromFile: &clientFile,
-                                    toFile: &serverFile,
-                                    description: "readyToWrite:toServer",
-                                    log: self.log
-                                )
-                                eofFromClient = eofFromClient || fromEof
-                                eofFromServer = eofFromServer || toEof
-                            }
-
-                            if eofFromClient && eofFromServer {
-                                return cleanup()
-                            }
-                        }
-                    }
+                    try! ProcessSupervisor.default.registerFd(clientFile.fileDescriptor, mask: [.input, .output], handler: clientEvent)
+                    try! ProcessSupervisor.default.registerFd(serverFile.fileDescriptor, mask: [.input, .output], handler: serverEvent)
                 }
             } catch {
                 c.resume(throwing: error)

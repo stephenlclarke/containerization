@@ -163,28 +163,36 @@ final class IOPair: Sendable {
                 guard writeFd >= 0 else { throw POSIXError.fromErrno() }
                 io.writeFd = writeFd
 
-                try ProcessSupervisor.default.registerFd(writeFd, mask: .output) { mask in
-                    self.io.withLock { io in
-                        if mask.isHangup && !ignoreHup {
-                            io.close(logger: self.logger)
-                            return
-                        }
-                        io.drain(logger: self.logger)
-                    }
-                }
+                try ProcessSupervisor.default.registerFd(writeFd, mask: .output, handler: self.writeEventHandler(ignoreHup: ignoreHup))
                 io.registeredFds.append(writeFd)
-                try ProcessSupervisor.default.registerFd(readFd, mask: .input) { mask in
-                    self.io.withLock { io in
-                        if mask.isHangup && !ignoreHup {
-                            io.closing = true
-                        }
-                        io.drain(logger: self.logger)
-                    }
-                }
+                try ProcessSupervisor.default.registerFd(readFd, mask: .input, handler: self.readEventHandler(ignoreHup: ignoreHup))
                 io.registeredFds.append(readFd)
             } catch {
                 io.close(logger: self.logger)
                 throw error
+            }
+        }
+    }
+
+    private func writeEventHandler(ignoreHup: Bool) -> @Sendable (Epoll.Mask) -> Void {
+        { mask in
+            self.io.withLock { io in
+                if mask.isHangup && !ignoreHup {
+                    io.close(logger: self.logger)
+                    return
+                }
+                io.drain(logger: self.logger)
+            }
+        }
+    }
+
+    private func readEventHandler(ignoreHup: Bool) -> @Sendable (Epoll.Mask) -> Void {
+        { mask in
+            self.io.withLock { io in
+                if mask.isHangup && !ignoreHup {
+                    io.closing = true
+                }
+                io.drain(logger: self.logger)
             }
         }
     }
