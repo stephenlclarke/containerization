@@ -408,7 +408,7 @@ extension ManagedContainer {
     /// Repeated writes apply the same value.
     static func applyNetworkSysctls(
         _ sysctls: [String: String],
-        root: FilePath = FilePath("/proc/sys"),
+        root: FilePath = FilePath("/").appending("proc").appending("sys"),
         log: Logger
     ) throws {
         for (key, value) in sysctls.sorted(by: { $0.key < $1.key }) {

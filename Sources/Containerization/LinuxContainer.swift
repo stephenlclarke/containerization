@@ -1028,7 +1028,7 @@ public final class LinuxContainer: Container, Sendable {
 
     /// `/dev` as an OCI runtime expects to find it: a fresh tmpfs. Shared by
     /// ``defaultOCIMounts()`` and ``mountsForRuntime()`` so the two can't drift.
-    private static let ociDevPath = FilePath("/dev")
+    private static let ociDevPath = FilePath("/").appending("dev")
 
     private static let ociDevMount = Mount.any(
         type: "tmpfs",
