@@ -63,7 +63,9 @@ final class IOPair: Sendable {
                     case .again:
                         if self.closing {
                             var event = pollfd(fd: writeFd, events: 0, revents: 0)
-                            while unsafe poll(&event, 1, 0) == -1 && errno == EINTR {}
+                            while unsafe poll(&event, 1, 0) == -1 && errno == EINTR {
+                                continue
+                            }
                             if event.revents & Int16(POLLHUP | POLLERR) != 0 {
                                 self.close(logger: logger)
                             }

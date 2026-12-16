@@ -59,7 +59,9 @@ extension FileDescriptorOps {
         _ relativePath: FilePath,
         permissions: FilePermissions? = nil,
         makeIntermediates: Bool = false,
-        completion: (FileDescriptor) throws -> Void = { _ in }
+        completion: (FileDescriptor) throws -> Void = { _ in
+            // The default caller only needs the directory to exist.
+        }
     ) throws {
         try validateRelativePath(relativePath)
 
