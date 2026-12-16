@@ -278,9 +278,10 @@ extension VsockProxy {
                 }
 
                 // Callbacks can read or close either socket, so finish both registrations first.
-                let registrationLock = Mutex(())
+                let registrationLock = Mutex(false)
                 let clientEvent: @Sendable (Epoll.Mask) -> Void = { mask in
-                    registrationLock.withLock { _ in
+                    registrationLock.withLock { registered in
+                        guard registered else { return }
                         if mask.isHangup {
                             eofFromServer = true
                         }
@@ -307,12 +308,14 @@ extension VsockProxy {
                         }
 
                         if eofFromClient && eofFromServer {
-                            return cleanup()
+                            registered = false
+                            cleanup()
                         }
                     }
                 }
                 let serverEvent: @Sendable (Epoll.Mask) -> Void = { mask in
-                    registrationLock.withLock { _ in
+                    registrationLock.withLock { registered in
+                        guard registered else { return }
                         if mask.isHangup {
                             eofFromClient = true
                         }
@@ -339,14 +342,27 @@ extension VsockProxy {
                         }
 
                         if eofFromClient && eofFromServer {
-                            return cleanup()
+                            registered = false
+                            cleanup()
                         }
                     }
                 }
 
-                registrationLock.withLock { _ in
-                    try! ProcessSupervisor.default.registerFd(clientFile.fileDescriptor, mask: [.input, .output], handler: clientEvent)
-                    try! ProcessSupervisor.default.registerFd(serverFile.fileDescriptor, mask: [.input, .output], handler: serverEvent)
+                try registrationLock.withLock { registered in
+                    do {
+                        try ProcessSupervisor.default.registerFd(clientFile.fileDescriptor, mask: [.input, .output], handler: clientEvent)
+                        do {
+                            try ProcessSupervisor.default.registerFd(serverFile.fileDescriptor, mask: [.input, .output], handler: serverEvent)
+                        } catch {
+                            try? ProcessSupervisor.default.unregisterFd(clientFile.fileDescriptor)
+                            throw error
+                        }
+                        registered = true
+                    } catch {
+                        try? conn.close()
+                        try? relayTo.close()
+                        throw error
+                    }
                 }
             } catch {
                 c.resume(throwing: error)
