@@ -152,4 +152,7 @@ jobs:
         run: make -C vminitd
 
       - name: Run unit tests
-        run: swift test --disable-automatic-resolution -Xswiftc -warnings-as-errors
+        run: |
+          test "$GITHUB_ACTIONS" = true
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          swift test --disable-automatic-resolution -Xswiftc -warnings-as-errors
