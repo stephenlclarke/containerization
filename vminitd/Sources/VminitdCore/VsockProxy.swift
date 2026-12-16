@@ -254,7 +254,7 @@ extension VsockProxy {
     }
 
     /// Relay two connected sockets until both directions close.
-    func relay(conn: Socket, to relayTo: Socket, onReady: @Sendable () -> Void = {}) async throws {
+    func relay(conn: Socket, to relayTo: Socket, onReady: (@Sendable () -> Void)? = nil) async throws {
         try await withCheckedThrowingContinuation { (c: CheckedContinuation<Void, Error>) in
             do {
                 @safe nonisolated(unsafe) var clientFile = OSFile.SpliceFile(fd: conn.fileDescriptor)
@@ -371,7 +371,7 @@ extension VsockProxy {
                         throw error
                     }
                 }
-                onReady()
+                onReady?()
             } catch {
                 c.resume(throwing: error)
             }
