@@ -197,7 +197,13 @@ struct IntegrationSuite: AsyncParsableCommand {
     }()
 
     static let _testDir: URL = {
-        FileManager.default.uniqueTemporaryDirectory(create: true)
+        let fm = FileManager.default
+        if let path = ProcessInfo.processInfo.environment["CONTAINERIZATION_INTEGRATION_TEMP_ROOT"] {
+            let workspace = URL(filePath: path, directoryHint: .isDirectory).appending(path: UUID().uuidString)
+            try? fm.createDirectory(at: workspace, withIntermediateDirectories: true)
+            return workspace
+        }
+        return fm.uniqueTemporaryDirectory(create: true)
     }()
 
     static var testDir: URL {
