@@ -966,7 +966,7 @@ public final class LinuxContainer: Container, Sendable {
         return [
             .any(type: "proc", source: "proc", destination: "/proc"),
             .any(type: "sysfs", source: "sysfs", destination: "/sys", options: defaultOptions),
-            Self.stockDevMount,
+            .any(type: "devtmpfs", source: "none", destination: "/dev", options: ["nosuid", "mode=755"]),
             .any(type: "mqueue", source: "mqueue", destination: "/dev/mqueue", options: defaultOptions),
             .any(type: "tmpfs", source: "tmpfs", destination: "/dev/shm", options: defaultOptions + ["mode=1777", "size=65536k"]),
             .any(type: "cgroup2", source: "none", destination: "/sys/fs/cgroup", options: defaultOptions),
@@ -1017,7 +1017,7 @@ public final class LinuxContainer: Container, Sendable {
         let defaultOptions = ["nosuid", "noexec", "nodev"]
         return [
             .any(type: "proc", source: "proc", destination: "/proc"),
-            Self.ociDevMount,
+            .any(type: "tmpfs", source: "tmpfs", destination: "/dev", options: ["nosuid", "mode=755", "size=65536k"]),
             .any(type: "devpts", source: "devpts", destination: "/dev/pts", options: ["nosuid", "noexec", "newinstance", "gid=5", "mode=0620", "ptmxmode=0666"]),
             .any(type: "sysfs", source: "sysfs", destination: "/sys", options: defaultOptions),
             .any(type: "mqueue", source: "mqueue", destination: "/dev/mqueue", options: defaultOptions),
@@ -1026,22 +1026,10 @@ public final class LinuxContainer: Container, Sendable {
         ]
     }
 
-    /// `/dev` as an OCI runtime expects to find it: a fresh tmpfs. Shared by
-    /// ``defaultOCIMounts()`` and ``mountsForRuntime()`` so the two can't drift.
-    private static let stockDevMount = Mount.any(type: "devtmpfs", source: "none", destination: "/dev", options: ["nosuid", "mode=755"])
-
-    private static let ociDevPath = FilePath(stockDevMount.destination)
-
-    private static let ociDevMount = Mount.any(
-        type: "tmpfs",
-        source: "tmpfs",
-        destination: ociDevPath.string,
-        options: ["nosuid", "mode=755", "size=65536k"]
-    )
-
-    /// Whether `mount` puts a devtmpfs on `/dev`.
+    /// The stock device mount is an absolute path with one component named dev.
     private static func isDevtmpfsOnDev(_ mount: Mount) -> Bool {
-        mount.type == "devtmpfs" && FilePath(mount.destination).lexicallyNormalized() == ociDevPath
+        let path = FilePath(mount.destination).lexicallyNormalized()
+        return mount.type == "devtmpfs" && path.isAbsolute && path.removingRoot() == FilePath("dev")
     }
 
     /// The mounts to attach to the VM and hand to the runtime, with `/dev`
@@ -1084,7 +1072,12 @@ public final class LinuxContainer: Container, Sendable {
                 )
                 continue
             }
-            mounts[index] = Self.ociDevMount
+            mounts[index] = .any(
+                type: "tmpfs",
+                source: "tmpfs",
+                destination: FilePath(mounts[index].destination).lexicallyNormalized().string,
+                options: ["nosuid", "mode=755", "size=65536k"]
+            )
         }
         return mounts
     }
@@ -2085,28 +2078,9 @@ extension LinuxContainer {
                         }
                         defer { close(srcFd) }
 
-                        var buf = [UInt8](repeating: 0, count: chunkSize)
-                        while true {
-                            let n = read(srcFd, &buf, buf.count)
-                            if n == 0 { break }
-                            guard n > 0 else {
-                                throw ContainerizationError(
-                                    .internalError,
-                                    message: "copyIn: read error: \(String(cString: strerror(errno)))"
-                                )
-                            }
-                            var written = 0
-                            while written < n {
-                                let w = Self.writeCopyChunk(buf, to: conn.fileDescriptor, offset: written, count: n - written)
-                                guard w > 0 else {
-                                    throw ContainerizationError(
-                                        .internalError,
-                                        message: "copyIn: vsock write error: \(String(cString: strerror(errno)))"
-                                    )
-                                }
-                                written += w
-                            }
-                        }
+                        try Self.transferFileBytes(
+                            from: srcFd, to: conn.fileDescriptor, chunkSize: chunkSize, operation: "copyIn", writingToVsock: true
+                        )
                     }
                 }
             }
@@ -2258,28 +2232,9 @@ extension LinuxContainer {
                         }
                         defer { close(destFd) }
 
-                        var buf = [UInt8](repeating: 0, count: chunkSize)
-                        while true {
-                            let n = read(conn.fileDescriptor, &buf, buf.count)
-                            if n == 0 { break }
-                            guard n > 0 else {
-                                throw ContainerizationError(
-                                    .internalError,
-                                    message: "copyOut: vsock read error: \(String(cString: strerror(errno)))"
-                                )
-                            }
-                            var written = 0
-                            while written < n {
-                                let w = Self.writeCopyChunk(buf, to: destFd, offset: written, count: n - written)
-                                guard w > 0 else {
-                                    throw ContainerizationError(
-                                        .internalError,
-                                        message: "copyOut: write error: \(String(cString: strerror(errno)))"
-                                    )
-                                }
-                                written += w
-                            }
-                        }
+                        try Self.transferFileBytes(
+                            from: conn.fileDescriptor, to: destFd, chunkSize: chunkSize, operation: "copyOut", writingToVsock: false
+                        )
                         if preserveOwnership {
                             self.applyCopyOutAttributes(metadata, to: destFd)
                         }
@@ -2475,9 +2430,35 @@ extension LinuxContainer {
         }
     }
 
-    private static func writeCopyChunk(_ buffer: [UInt8], to fd: Int32, offset: Int, count: Int) -> Int {
-        buffer.withUnsafeBytes { bytes in
-            write(fd, bytes.baseAddress?.advanced(by: offset), count)
+    static func transferFileBytes(
+        from source: Int32,
+        to destination: Int32,
+        chunkSize: Int,
+        operation: String,
+        writingToVsock: Bool
+    ) throws {
+        try Self.validateCopyChunkSize(chunkSize)
+        let readContext = writingToVsock ? "read" : "vsock read"
+        let writeContext = writingToVsock ? "vsock write" : "write"
+        var buffer = [UInt8](repeating: 0, count: chunkSize)
+        while true {
+            let count = read(source, &buffer, buffer.count)
+            if count == 0 { return }
+            guard count > 0 else {
+                throw ContainerizationError(.internalError, message: "\(operation): \(readContext) error: \(String(cString: strerror(errno)))")
+            }
+            var written = 0
+            while written < count {
+                let offset = written
+                let size = count - offset
+                let result = buffer.withUnsafeBytes { bytes in
+                    write(destination, bytes.baseAddress?.advanced(by: offset), size)
+                }
+                guard result > 0 else {
+                    throw ContainerizationError(.internalError, message: "\(operation): \(writeContext) error: \(String(cString: strerror(errno)))")
+                }
+                written += result
+            }
         }
     }
 

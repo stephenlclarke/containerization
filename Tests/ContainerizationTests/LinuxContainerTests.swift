@@ -33,6 +33,34 @@ import struct ContainerizationOCI.Spec
 
 struct LinuxContainerTests {
 
+    @Test func copiesFileBytesAcrossChunksAndReportsDescriptorErrors() throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let input = directory.appending(path: "input")
+        let output = directory.appending(path: "output")
+        let bytes = Data((0..<71).map(UInt8.init))
+        try bytes.write(to: input)
+        try Data().write(to: output)
+        let source = try FileHandle(forReadingFrom: input)
+        let destination = try FileHandle(forWritingTo: output)
+        defer {
+            try? source.close()
+            try? destination.close()
+        }
+
+        try LinuxContainer.transferFileBytes(from: source.fileDescriptor, to: destination.fileDescriptor, chunkSize: 7, operation: "copyIn", writingToVsock: true)
+        #expect(try Data(contentsOf: output) == bytes)
+        #expect(throws: ContainerizationError.self) {
+            try LinuxContainer.transferFileBytes(from: -1, to: destination.fileDescriptor, chunkSize: 7, operation: "copyOut", writingToVsock: false)
+        }
+        try source.seek(toOffset: 0)
+        #expect(throws: ContainerizationError.self) {
+            try LinuxContainer.transferFileBytes(from: source.fileDescriptor, to: -1, chunkSize: 7, operation: "copyIn", writingToVsock: true)
+        }
+    }
+
     @Test func archiveCopyRejectsNonPositiveChunkSizeBeforeContainerState() async throws {
         let container = try LinuxContainer(
             "copy-chunk-size-test",
