@@ -44,7 +44,7 @@ final class CommandWaitAsyncTests {
         var launchError: (any Error)?
         do {
             for _ in 0..<childCount {
-                var command = Command("/bin/sh", arguments: [
+                let command = Command("/bin/sh", arguments: [
                     "-c",
                     #"i=0; while [ "$i" -lt 30 ]; do [ -f "$1" ] && exit 0; sleep 1; i=$((i+1)); done; exit 124"#,
                     "wait-fixture", release.path,
