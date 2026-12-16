@@ -3154,8 +3154,19 @@ extension IntegrationSuite {
                 }
             }
 
+            let payload = Data((0..<256).map(UInt8.init))
+            let hostSource = hostDestination.deletingLastPathComponent().appendingPathComponent("recovery-input.bin")
+            try payload.write(to: hostSource)
+            let guestPath = URL(filePath: "/tmp/recovery.bin")
+            try await container.copyIn(from: hostSource, to: guestPath)
+            try await container.copyOut(from: guestPath, to: hostDestination)
+            let recoveredPayload = try Data(contentsOf: hostDestination)
+            guard recoveredPayload == payload else {
+                throw IntegrationError.assert(msg: "copy round trip changed bytes after the failed copy")
+            }
+
             let exec = try await container.exec("after-missing-copy") { config in
-                config.arguments = ["true"]
+                config.arguments = ["test", "-f", guestPath.path]
             }
             try await exec.start()
             let status = try await exec.wait()

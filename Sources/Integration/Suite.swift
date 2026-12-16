@@ -175,7 +175,10 @@ struct SkipTest: Swift.Error, CustomStringConvertible {
 @main
 struct IntegrationSuite: AsyncParsableCommand {
     static let appRoot: URL = {
-        FileManager.default.urls(
+        if let path = ProcessInfo.processInfo.environment["CONTAINERIZATION_INTEGRATION_APP_ROOT"] {
+            return URL(filePath: path, directoryHint: .isDirectory)
+        }
+        return FileManager.default.urls(
             for: .applicationSupportDirectory,
             in: .userDomainMask
         ).first!
@@ -219,6 +222,9 @@ struct IntegrationSuite: AsyncParsableCommand {
     @Option(name: .shortAndLong, help: "Path to a kernel binary")
     var kernel: String = Self.defaultKernelPath
 
+    @Option(name: .long, help: "Path to a prebuilt ext4 guest filesystem")
+    var initfs: String?
+
     #if arch(arm64)
     private static let kernelCandidates = ["./bin/vmlinux-arm64"]
     #elseif arch(x86_64)
@@ -261,8 +267,11 @@ struct IntegrationSuite: AsyncParsableCommand {
         let reference = "ghcr.io/linuxcontainers/alpine:3.20"
         let store = Self.imageStore
 
-        let initImage = try await store.getInitImage(reference: Self.initImage)
-        let initfs = try await {
+        let initfs: Containerization.Mount = try await {
+            if let initfs = self.initfs {
+                return .block(format: "ext4", source: URL(filePath: initfs).absolutePath(), destination: "/", options: ["ro"])
+            }
+            let initImage = try await store.getInitImage(reference: Self.initImage)
             let p = Self.binPath(name: "init.block")
             do {
                 return try await initImage.initBlock(at: p, for: .linuxArm)

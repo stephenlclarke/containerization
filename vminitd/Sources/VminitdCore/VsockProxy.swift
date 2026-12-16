@@ -277,14 +277,10 @@ extension VsockProxy {
                         ]
                     )
 
-                    do {
-                        try ProcessSupervisor.default.unregisterFd(clientFile.fileDescriptor)
-                        try ProcessSupervisor.default.unregisterFd(serverFile.fileDescriptor)
-                        try conn.close()
-                        try relayTo.close()
-                    } catch {
-                        self.log?.error("Failed to clean up vsock proxy: \(error)")
-                    }
+                    try? ProcessSupervisor.default.unregisterFd(clientFile.fileDescriptor)
+                    try? ProcessSupervisor.default.unregisterFd(serverFile.fileDescriptor)
+                    try? conn.close()
+                    try? relayTo.close()
                     c.resume()
                 }
 
@@ -361,9 +357,9 @@ extension VsockProxy {
 
                 try registrationLock.withLock { registered in
                     do {
-                        try ProcessSupervisor.default.registerFd(clientFile.fileDescriptor, mask: [.input, .output], handler: clientEvent)
+                        try ProcessSupervisor.default.registerFd(clientFile.fileDescriptor, mask: [.input, .output, .remoteHangup], handler: clientEvent)
                         do {
-                            try ProcessSupervisor.default.registerFd(serverFile.fileDescriptor, mask: [.input, .output], handler: serverEvent)
+                            try ProcessSupervisor.default.registerFd(serverFile.fileDescriptor, mask: [.input, .output, .remoteHangup], handler: serverEvent)
                         } catch {
                             try? ProcessSupervisor.default.unregisterFd(clientFile.fileDescriptor)
                             throw error

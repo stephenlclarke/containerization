@@ -24,6 +24,56 @@ import Testing
 @testable import VminitdCore
 
 struct VsockProxyTests {
+    @Test func relaysBytesAcrossHalfClosedUnixSockets() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (client, clientRelay) = try unixConnection(at: root.appending(path: "client.sock"))
+        let (server, serverRelay) = try unixConnection(at: root.appending(path: "server.sock"))
+        let proxy = VsockProxy(id: "relay", action: .dial, port: 0, path: root, udsPerms: nil, udsUID: nil, udsGID: nil)
+
+        async let relay: Void = proxy.relay(conn: clientRelay, to: serverRelay)
+        // The peer reads block in poll. Keep them off the Swift executor so
+        // the relay can register even when the Linux runner has one worker.
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            DispatchQueue.global().async {
+                defer {
+                    try? client.close()
+                    try? server.close()
+                }
+                continuation.resume(
+                    with: Result {
+                        try Self.exchange(Data("request".utf8), from: client, to: server)
+                        try Self.exchange(Data("reply".utf8), from: server, to: client)
+                    })
+            }
+        }
+        try await relay
+        #expect(clientRelay.fileDescriptor == -1)
+        #expect(serverRelay.fileDescriptor == -1)
+    }
+
+    private static func exchange(_ payload: Data, from writer: Socket, to reader: Socket) throws {
+        try #require(writer.write(data: payload) == payload.count)
+        try writer.shutdown(how: .write)
+        var received = Data()
+        while true {
+            var event = pollfd(fd: reader.fileDescriptor, events: Int16(POLLIN), revents: 0)
+            let ready = unsafe poll(&event, 1, 3000)
+            if ready == -1 && errno == EINTR { continue }
+            try #require(ready == 1)
+            var buffer = Data(count: 4096)
+            do {
+                let count = try reader.read(buffer: &buffer)
+                received.append(buffer.prefix(count))
+                try #require(received.count <= payload.count)
+            } catch SocketError.closed {
+                break
+            }
+        }
+        #expect(received == payload)
+    }
+
     @Test func rejectsRelayWhenOneSocketIsClosed() async throws {
         let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
