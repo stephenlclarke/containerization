@@ -171,6 +171,9 @@ make all
 
 ## Test the package
 
+The real macOS Keychain query tests run only on GitHub-hosted Actions. Local
+and self-hosted runs skip the entire fixture before it creates any entries.
+
 After building, run basic and integration tests:
 
 ```bash
