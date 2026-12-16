@@ -1028,16 +1028,18 @@ public final class LinuxContainer: Container, Sendable {
 
     /// `/dev` as an OCI runtime expects to find it: a fresh tmpfs. Shared by
     /// ``defaultOCIMounts()`` and ``mountsForRuntime()`` so the two can't drift.
+    private static let ociDevPath = FilePath("/dev")
+
     private static let ociDevMount = Mount.any(
         type: "tmpfs",
         source: "tmpfs",
-        destination: "/dev",
+        destination: ociDevPath.string,
         options: ["nosuid", "mode=755", "size=65536k"]
     )
 
     /// Whether `mount` puts a devtmpfs on `/dev`.
     private static func isDevtmpfsOnDev(_ mount: Mount) -> Bool {
-        mount.type == "devtmpfs" && FilePath(mount.destination).lexicallyNormalized().string == "/dev"
+        mount.type == "devtmpfs" && FilePath(mount.destination).lexicallyNormalized().string == ociDevPath
     }
 
     /// The mounts to attach to the VM and hand to the runtime, with `/dev`

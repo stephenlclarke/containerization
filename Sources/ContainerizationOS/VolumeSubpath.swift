@@ -138,7 +138,8 @@ public enum VolumeSubpath {
     ///
     /// Symlinks are followed, but one that leaves the volume fails with EXDEV (as it does in Kubernetes)
     public static func open(beneath rootFd: Int32, subpath: String) throws(Error) -> Int32 {
-        let path = try components(of: subpath).joined(separator: "/")
+        let names = try components(of: subpath)
+        let path = names.reduce(FilePath()) { $0.appending($1) }.string
 
         let fd = RootfsResolver.openInRoot(dirFd: rootFd, path: path, flags: RootfsResolver.oPath | O_CLOEXEC, confinement: RESOLVE_BENEATH)
         if fd >= 0 {
