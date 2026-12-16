@@ -245,6 +245,8 @@ Contributions to Containerization are welcomed and encouraged. Please see [CONTR
 
 `make coverage-sonar` runs the instrumented Swift package suite and emits project-confined LCOV plus SonarQube generic XML. Coverage includes every test executable emitted by SwiftPM, supporting both the historical aggregate test bundle and the split per-target bundles produced by current Xcode releases. `make sonar-scan` submits that evidence with the exact current commit as the previous-version baseline; the hosted workflow performs both steps for pull requests and `main`.
 
+On Linux, run `make coverage-sonar` for the root package and `make -C vminitd coverage-lcov LIBC=glibc` for the separate guest package. When the Linux and macOS reports come from the same source commit, copy the Linux LCOV files with checkout-relative `SF:` paths into the macOS checkout. Pass them after the output path to `Tools/coverage/lcov-to-sonarqube-generic.py coverage.lcov coverage.xml linux-host.lcov linux-guest.lcov`. A line counts as covered if any report observed it.
+
 ## Project Status
 
 Containerization is under active development. Source stability is guaranteed

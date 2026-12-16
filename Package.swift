@@ -368,9 +368,12 @@ let package = Package(
             dependencies: [
                 "Cgroup",
                 "ContainerizationError",
+                "ContainerizationOCI",
+                "ContainerizationOS",
                 .product(name: "GRPCCore", package: "grpc-swift-2"),
                 "VminitdCore",
                 .product(name: "Logging", package: "swift-log"),
+                .product(name: "SystemPackage", package: "swift-system"),
             ],
             swiftSettings: [.strictMemorySafety()]
         ),
@@ -387,6 +390,7 @@ package.targets.append(
             .product(name: "NIOPosix", package: "swift-nio"),
             .product(name: "GRPCCore", package: "grpc-swift-2"),
             "Containerization",
+            "ContainerizationArchive",
         ],
         path: "Sources/Integration"
     )

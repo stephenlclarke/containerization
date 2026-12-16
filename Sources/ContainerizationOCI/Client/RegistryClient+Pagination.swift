@@ -101,7 +101,7 @@ extension RegistryClient {
     ///   - entries: Extracts the entries from a decoded page.
     func fetchListPage<Page: Decodable>(
         components: URLComponents,
-        page: Page.Type,
+        page _: Page.Type,
         entries: (Page) -> [String]
     ) async throws -> ListPage {
         try await request(components: components) { response in

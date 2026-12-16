@@ -157,11 +157,16 @@ public struct ProcNetSnmp: Sendable, Equatable {
     /// Read the counters for the network namespace of process `pid`, or of the
     /// calling thread when `pid` is `nil`.
     public static func read(pid: Int32? = nil) throws -> ProcNetSnmp {
-        let base = pid.map { "/proc/\($0)/net" } ?? "/proc/thread-self/net"
-        let snmp = try String(contentsOfFile: "\(base)/snmp", encoding: .utf8)
-        let netstat = try? String(contentsOfFile: "\(base)/netstat", encoding: .utf8)
+        try Self.read(pid: pid, procRoot: URL(filePath: "/proc", directoryHint: .isDirectory))
+    }
+
+    static func read(pid: Int32?, procRoot: URL) throws -> ProcNetSnmp {
+        let process = pid.map(String.init) ?? "thread-self"
+        let base = procRoot.appending(path: process).appending(path: "net")
+        let snmp = try String(contentsOf: base.appending(path: "snmp"), encoding: .utf8)
+        let netstat = try? String(contentsOf: base.appending(path: "netstat"), encoding: .utf8)
         // Absent when IPv6 is disabled in the guest kernel.
-        let snmp6 = try? String(contentsOfFile: "\(base)/snmp6", encoding: .utf8)
+        let snmp6 = try? String(contentsOf: base.appending(path: "snmp6"), encoding: .utf8)
         return ProcNetSnmp(snmp: snmp, netstat: netstat, snmp6: snmp6)
     }
 
