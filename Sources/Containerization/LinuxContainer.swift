@@ -1039,7 +1039,7 @@ public final class LinuxContainer: Container, Sendable {
 
     /// Whether `mount` puts a devtmpfs on `/dev`.
     private static func isDevtmpfsOnDev(_ mount: Mount) -> Bool {
-        mount.type == "devtmpfs" && FilePath(mount.destination).lexicallyNormalized().string == ociDevPath
+        mount.type == "devtmpfs" && FilePath(mount.destination).lexicallyNormalized() == ociDevPath
     }
 
     /// The mounts to attach to the VM and hand to the runtime, with `/dev`
