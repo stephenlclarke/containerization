@@ -966,7 +966,7 @@ public final class LinuxContainer: Container, Sendable {
         return [
             .any(type: "proc", source: "proc", destination: "/proc"),
             .any(type: "sysfs", source: "sysfs", destination: "/sys", options: defaultOptions),
-            .any(type: "devtmpfs", source: "none", destination: "/dev", options: ["nosuid", "mode=755"]),
+            Self.stockDevMount,
             .any(type: "mqueue", source: "mqueue", destination: "/dev/mqueue", options: defaultOptions),
             .any(type: "tmpfs", source: "tmpfs", destination: "/dev/shm", options: defaultOptions + ["mode=1777", "size=65536k"]),
             .any(type: "cgroup2", source: "none", destination: "/sys/fs/cgroup", options: defaultOptions),
@@ -1028,7 +1028,9 @@ public final class LinuxContainer: Container, Sendable {
 
     /// `/dev` as an OCI runtime expects to find it: a fresh tmpfs. Shared by
     /// ``defaultOCIMounts()`` and ``mountsForRuntime()`` so the two can't drift.
-    private static let ociDevPath = FilePath("/").appending("dev")
+    private static let stockDevMount = Mount.any(type: "devtmpfs", source: "none", destination: "/dev", options: ["nosuid", "mode=755"])
+
+    private static let ociDevPath = FilePath(stockDevMount.destination)
 
     private static let ociDevMount = Mount.any(
         type: "tmpfs",
@@ -2020,6 +2022,8 @@ extension LinuxContainer {
                 ? try Self.fileStatus(path: transferSource.path, operation: "copyIn")
                 : nil
             let fileMode = sourceStat.map { UInt32($0.st_mode) } ?? mode
+            let uid = sourceStat.map { UInt32($0.st_uid) } ?? 0
+            let gid = sourceStat.map { UInt32($0.st_gid) } ?? 0
 
             let root = self.root
             let destinationPath: String = try await state.vm.withCopyAgent(operation: "copyIn") { vminitd in
@@ -2051,8 +2055,8 @@ extension LinuxContainer {
                         createParents: createParents,
                         isArchive: isArchive,
                         preserveOwnership: isArchive ? preserveOwnership : sourceStat != nil,
-                        uid: sourceStat.map { UInt32($0.st_uid) } ?? 0,
-                        gid: sourceStat.map { UInt32($0.st_gid) } ?? 0
+                        uid: uid,
+                        gid: gid
                     )
                 }
             }
@@ -2093,9 +2097,7 @@ extension LinuxContainer {
                             }
                             var written = 0
                             while written < n {
-                                let w = buf.withUnsafeBytes { ptr in
-                                    write(conn.fileDescriptor, ptr.baseAddress! + written, n - written)
-                                }
+                                let w = Self.writeCopyChunk(buf, to: conn.fileDescriptor, offset: written, count: n - written)
                                 guard w > 0 else {
                                     throw ContainerizationError(
                                         .internalError,
@@ -2268,9 +2270,7 @@ extension LinuxContainer {
                             }
                             var written = 0
                             while written < n {
-                                let w = buf.withUnsafeBytes { ptr in
-                                    write(destFd, ptr.baseAddress! + written, n - written)
-                                }
+                                let w = Self.writeCopyChunk(buf, to: destFd, offset: written, count: n - written)
                                 guard w > 0 else {
                                     throw ContainerizationError(
                                         .internalError,
@@ -2472,6 +2472,12 @@ extension LinuxContainer {
             self.copyQueue.async {
                 continuation.resume(with: Result(catching: operation))
             }
+        }
+    }
+
+    private static func writeCopyChunk(_ buffer: [UInt8], to fd: Int32, offset: Int, count: Int) -> Int {
+        buffer.withUnsafeBytes { bytes in
+            write(fd, bytes.baseAddress?.advanced(by: offset), count)
         }
     }
 

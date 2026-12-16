@@ -64,7 +64,7 @@ final class IOPair: Sendable {
                         if self.closing {
                             var event = pollfd(fd: writeFd, events: 0, revents: 0)
                             while unsafe poll(&event, 1, 0) == -1 && errno == EINTR {
-                                continue
+                                // Retry interrupted polls. The descriptor state is still unknown.
                             }
                             if event.revents & Int16(POLLHUP | POLLERR) != 0 {
                                 self.close(logger: logger)
