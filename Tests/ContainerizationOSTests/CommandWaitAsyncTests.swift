@@ -41,7 +41,7 @@ final class CommandWaitAsyncTests {
         var launchError: (any Error)?
         do {
             for _ in 0..<childCount {
-                var command = Command("/bin/cat")
+                var command = Command("/bin/dd", arguments: ["bs=1", "count=1"])
                 command.stdin = input.fileHandleForReading
                 try command.start()
                 commands.append(command)
@@ -58,13 +58,20 @@ final class CommandWaitAsyncTests {
                 return try await command.waitAsync()
             }
         }
-        // An independent worker can unblock and reap the children even when
-        // a regression prevents the cooperative pool from admitting all waiters.
-        let admitted = await withCheckedContinuation { continuation in
+        // An independent worker releases each child even when the cooperative
+        // pool cannot admit all waiters. A byte per child avoids relying on
+        // pipe EOF when the runner has inherited a copy of the write descriptor.
+        let grants = Data(repeating: 0, count: commands.count)
+        let admitted: Bool = try await withCheckedThrowingContinuation { continuation in
             DispatchQueue.global().async {
                 let success = entered.wait(timeout: .now() + 60) == .success
-                input.fileHandleForWriting.closeFile()
-                continuation.resume(returning: success)
+                defer { try? input.fileHandleForWriting.close() }
+                do {
+                    try input.fileHandleForWriting.write(contentsOf: grants)
+                    continuation.resume(returning: success)
+                } catch {
+                    continuation.resume(throwing: error)
+                }
             }
         }
         for wait in waits {
