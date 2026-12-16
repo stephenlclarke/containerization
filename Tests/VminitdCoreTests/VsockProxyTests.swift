@@ -32,7 +32,10 @@ struct VsockProxyTests {
         let (server, serverRelay) = try unixConnection(at: root.appending(path: "server.sock"))
         let proxy = VsockProxy(id: "relay", action: .dial, port: 0, path: root, udsPerms: nil, udsUID: nil, udsGID: nil)
 
-        async let relay: Void = proxy.relay(conn: clientRelay, to: serverRelay)
+        let ready = DispatchSemaphore(value: 0)
+        async let relay: Void = proxy.relay(conn: clientRelay, to: serverRelay) {
+            ready.signal()
+        }
         // The peer reads block in poll. Keep them off the Swift executor so
         // the relay can register even when the Linux runner has one worker.
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
@@ -53,6 +56,11 @@ struct VsockProxyTests {
         #expect(serverRelay.fileDescriptor == -1)
     }
 
+    private enum RelayTestError: Error {
+        case registrationTimedOut
+        case readTimedOut(after: Int, expected: Int)
+    }
+
     private static func exchange(_ payload: Data, from writer: Socket, to reader: Socket) throws {
         let written = try writer.write(data: payload)
         guard written == payload.count else {
@@ -62,10 +70,11 @@ struct VsockProxyTests {
         var received = Data()
         while true {
             var event = pollfd(fd: reader.fileDescriptor, events: Int16(POLLIN), revents: 0)
-            let ready = unsafe poll(&event, 1, 3000)
+            let ready = unsafe poll(&event, 1, 5000)
             if ready == -1 && errno == EINTR { continue }
             guard ready == 1 else {
-                throw ready == 0 ? POSIXError(.ETIMEDOUT) : currentPOSIXError()
+                if ready < 0 { throw currentPOSIXError() }
+                throw RelayTestError.readTimedOut(after: received.count, expected: payload.count)
             }
             var buffer = Data(count: 4096)
             do {
