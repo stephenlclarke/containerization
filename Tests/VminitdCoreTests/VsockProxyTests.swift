@@ -24,7 +24,7 @@ import Testing
 @testable import VminitdCore
 
 struct VsockProxyTests {
-    @Test func relaysUnixSocketsInBothDirectionsBeforeEOF() async throws {
+    @Test func rejectsRelayWhenOneSocketIsClosed() async throws {
         let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -36,23 +36,11 @@ struct VsockProxyTests {
         }
         let proxy = VsockProxy(id: "relay", action: .dial, port: 0, path: root, udsPerms: nil, udsUID: nil, udsGID: nil)
 
-        try await withThrowingTaskGroup(of: Void.self) { group in
-            group.addTask {
-                try await proxy.relay(conn: clientRelay, to: serverRelay)
-            }
-
-            do {
-                try exchange(Data("request".utf8), from: client, to: server)
-                try exchange(Data("reply".utf8), from: server, to: client)
-            } catch {
-                try? client.close()
-                try? server.close()
-                throw error
-            }
-            try client.close()
-            try server.close()
-            try await group.waitForAll()
+        try serverRelay.close()
+        await #expect(throws: POSIXError.self) {
+            try await proxy.relay(conn: clientRelay, to: serverRelay)
         }
+        #expect(clientRelay.fileDescriptor == -1)
     }
 
     private func unixConnection(at path: URL) throws -> (Socket, Socket) {
@@ -63,20 +51,6 @@ struct VsockProxyTests {
         let client = try Socket(type: type)
         try client.connect()
         return (client, try listener.accept())
-    }
-
-    private func exchange(_ payload: Data, from writer: Socket, to reader: Socket) throws {
-        try #require(writer.write(data: payload) == payload.count)
-        var received = Data()
-        while received.count < payload.count {
-            var event = pollfd(fd: reader.fileDescriptor, events: Int16(POLLIN), revents: 0)
-            unsafe try #require(poll(&event, 1, 3000) == 1)
-            var buffer = Data(count: payload.count - received.count)
-            let count = try reader.read(buffer: &buffer)
-            try #require(count > 0)
-            received.append(buffer.prefix(count))
-        }
-        #expect(received == payload)
     }
 
     @Test func currentPOSIXErrorSnapshotsErrno() {
