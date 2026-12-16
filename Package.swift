@@ -390,6 +390,7 @@ package.targets.append(
             .product(name: "NIOPosix", package: "swift-nio"),
             .product(name: "GRPCCore", package: "grpc-swift-2"),
             "Containerization",
+            "ContainerizationArchive",
         ],
         path: "Sources/Integration"
     )

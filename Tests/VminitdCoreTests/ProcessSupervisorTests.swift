@@ -24,6 +24,9 @@ import Testing
 
 @Suite("Process supervisor tests")
 struct ProcessSupervisorTests {
+    // This fixture parks the poller while arranging an entire epoll batch.
+    private static let supervisor = ProcessSupervisor()
+
     private struct State {
         var closed = false
         var replacementFD: Int32?
@@ -38,7 +41,7 @@ struct ProcessSupervisorTests {
 
     @Test
     func ignoresEventsFromPreviousRegistrationInSameBatch() throws {
-        let supervisor = ProcessSupervisor.default
+        let supervisor = Self.supervisor
         let gate = Pipe()
         let candidates = [Pipe(), Pipe()]
         let barrier = Pipe()

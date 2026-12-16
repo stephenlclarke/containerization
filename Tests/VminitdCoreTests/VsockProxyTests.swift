@@ -54,24 +54,33 @@ struct VsockProxyTests {
     }
 
     private static func exchange(_ payload: Data, from writer: Socket, to reader: Socket) throws {
-        try #require(writer.write(data: payload) == payload.count)
+        let written = try writer.write(data: payload)
+        guard written == payload.count else {
+            throw POSIXError(.EIO)
+        }
         try writer.shutdown(how: .write)
         var received = Data()
         while true {
             var event = pollfd(fd: reader.fileDescriptor, events: Int16(POLLIN), revents: 0)
             let ready = unsafe poll(&event, 1, 3000)
             if ready == -1 && errno == EINTR { continue }
-            try #require(ready == 1)
+            guard ready == 1 else {
+                throw ready == 0 ? POSIXError(.ETIMEDOUT) : currentPOSIXError()
+            }
             var buffer = Data(count: 4096)
             do {
                 let count = try reader.read(buffer: &buffer)
                 received.append(buffer.prefix(count))
-                try #require(received.count <= payload.count)
+                guard received.count <= payload.count else {
+                    throw POSIXError(.EIO)
+                }
             } catch SocketError.closed {
                 break
             }
         }
-        #expect(received == payload)
+        guard received == payload else {
+            throw POSIXError(.EIO)
+        }
     }
 
     @Test func guestSocketCanBeStoppedAndRestarted() async throws {
@@ -87,11 +96,13 @@ struct VsockProxyTests {
             try await proxy.start()
             do {
                 try await proxy.start()
-                let attributes = try FileManager.default.attributesOfItem(atPath: path.path)
-                #expect(attributes[.type] as? FileAttributeType == .typeSocket)
-                #expect(attributes[.posixPermissions] as? Int == 0o660)
-                #expect(attributes[.ownerAccountID] as? UInt32 == getuid())
-                #expect(attributes[.groupOwnerAccountID] as? UInt32 == getgid())
+                var metadata = stat()
+                let result = unsafe lstat(path.path, &metadata)
+                try #require(result == 0)
+                #expect(metadata.st_mode & S_IFMT == S_IFSOCK)
+                #expect(metadata.st_mode & 0o777 == 0o660)
+                #expect(metadata.st_uid == getuid())
+                #expect(metadata.st_gid == getgid())
             } catch {
                 try? await proxy.close()
                 throw error
