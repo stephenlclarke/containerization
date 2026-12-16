@@ -101,6 +101,14 @@ all:
 	@install "$(BUILD_BIN_DIR)/vminitd" $(INSTALL_DIR)/
 	@install "$(BUILD_BIN_DIR)/vmexec" $(INSTALL_DIR)/
 
+.PHONY: coverage-lcov
+coverage-lcov:
+	@$(SWIFT) test --enable-code-coverage $(SWIFT_WARNING_CONFIG) --disable-automatic-resolution $(if $(SCRATCH_PATH),--scratch-path $(SCRATCH_PATH)) $(SWIFT_CONFIGURATION_EXTRA)
+	@cd .. && python3 Tools/coverage/llvm_cov_report.py lcov \
+		--build-bin-dir "$$(cd vminitd && $(SWIFT) build $(if $(SCRATCH_PATH),--scratch-path $(SCRATCH_PATH)) --show-bin-path)" \
+		--profile "$$(cd vminitd && $(SWIFT) test $(if $(SCRATCH_PATH),--scratch-path $(SCRATCH_PATH)) --show-coverage-path | xargs dirname)/default.profdata" \
+		--compilation-dir "$(CURDIR)" --output "$(CURDIR)/coverage.lcov"
+
 .PHONY: linux-sdk
 # Installs the Static Linux SDK into the active Swift toolchain. Used inside
 # plain Swift Linux containers that don't already bake in the SDK (e.g. the
