@@ -222,30 +222,41 @@ extension VsockProxy {
         conn: ContainerizationOS.Socket,
         connType: SocketType
     ) async throws {
+        let relayTo: ContainerizationOS.Socket
+
+        switch connType {
+        case .unix:
+            let type = VsockType(
+                port: port,
+                cid: VsockType.hostCID
+            )
+            relayTo = try Socket(
+                type: type,
+                closeOnDeinit: false
+            )
+        case .vsock:
+            let type = try UnixType(path: path.path)
+            relayTo = try Socket(
+                type: type,
+                closeOnDeinit: false
+            )
+        }
+
+        do {
+            try relayTo.connect()
+        } catch {
+            try? conn.close()
+            try? relayTo.close()
+            throw error
+        }
+
+        try await relay(conn: conn, to: relayTo)
+    }
+
+    /// Relay two connected sockets until both directions close.
+    func relay(conn: Socket, to relayTo: Socket) async throws {
         try await withCheckedThrowingContinuation { (c: CheckedContinuation<Void, Error>) in
             do {
-                let relayTo: ContainerizationOS.Socket
-
-                switch connType {
-                case .unix:
-                    let type = VsockType(
-                        port: port,
-                        cid: VsockType.hostCID
-                    )
-                    relayTo = try Socket(
-                        type: type,
-                        closeOnDeinit: false
-                    )
-                case .vsock:
-                    let type = try UnixType(path: path.path)
-                    relayTo = try Socket(
-                        type: type,
-                        closeOnDeinit: false
-                    )
-                }
-
-                try relayTo.connect()
-
                 @safe nonisolated(unsafe) var clientFile = OSFile.SpliceFile(fd: conn.fileDescriptor)
                 @safe nonisolated(unsafe) var eofFromClient = false
                 @safe nonisolated(unsafe) var serverFile = OSFile.SpliceFile(fd: relayTo.fileDescriptor)

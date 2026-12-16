@@ -369,6 +369,7 @@ let package = Package(
                 "Cgroup",
                 "ContainerizationError",
                 "ContainerizationOCI",
+                "ContainerizationOS",
                 .product(name: "GRPCCore", package: "grpc-swift-2"),
                 "VminitdCore",
                 .product(name: "Logging", package: "swift-log"),
