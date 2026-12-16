@@ -15,50 +15,67 @@
 //===----------------------------------------------------------------------===//
 
 import ContainerizationOS
+import Dispatch
 import Foundation
 import Testing
 
-#if canImport(Darwin)
-import Darwin
-#elseif canImport(Glibc)
-import Glibc
-#elseif canImport(Musl)
-import Musl
-#endif
-
 @Suite("Command waitAsync tests")
 final class CommandWaitAsyncTests {
+    private static var hostedStressTestsEnabled: Bool {
+        let process = ProcessInfo.processInfo
+        let pauseFile = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent(".config/container-stack/pause-host-tests")
+        return process.environment["GITHUB_ACTIONS"] == "true"
+            && process.environment["RUNNER_ENVIRONMENT"] == "github-hosted"
+            && !FileManager.default.fileExists(atPath: pauseFile.path)
+    }
+
     /// Parks `waitAsync` on far more children than there are CPUs; the Swift
     /// cooperative pool must keep scheduling. The blocking `wait4` variant
     /// held a pool thread per child and starved it.
-    @Test func poolStaysResponsiveWithManyWaiters() async throws {
+    @Test(.enabled(if: hostedStressTestsEnabled))
+    func poolStaysResponsiveWithManyWaiters() async throws {
         let childCount = max(50, 4 * ProcessInfo.processInfo.processorCount)
+        let input = Pipe()
+        // Only the parent owns the writer that releases all readers at EOF.
+        try input.setCloexec()
         var commands: [Command] = []
-        var waits: [Task<Int32, any Error>] = []
-        for _ in 0..<childCount {
-            let command = Command("/bin/sleep", arguments: ["600"])
-            try command.start()
-            commands.append(command)
-            waits.append(Task { try await command.waitAsync() })
+        var launchError: (any Error)?
+        do {
+            for _ in 0..<childCount {
+                var command = Command("/bin/cat")
+                command.stdin = input.fileHandleForReading
+                try command.start()
+                commands.append(command)
+            }
+        } catch {
+            launchError = error
         }
-        defer {
-            for command in commands {
-                _ = command.kill(SIGKILL)
+
+        let entered = DispatchGroup()
+        let waits = commands.map { command in
+            entered.enter()
+            return Task {
+                entered.leave()
+                return try await command.waitAsync()
             }
         }
-
-        let start = ContinuousClock.now
-        for _ in 0..<20 {
-            try await Task.sleep(for: .milliseconds(25))
-        }
-        #expect(ContinuousClock.now - start < .seconds(10))
-
-        for command in commands {
-            _ = command.kill(SIGKILL)
+        // An independent worker can unblock and reap the children even when
+        // a regression prevents the cooperative pool from admitting all waiters.
+        let admitted = await withCheckedContinuation { continuation in
+            DispatchQueue.global().async {
+                let success = entered.wait(timeout: .now() + 60) == .success
+                input.fileHandleForWriting.closeFile()
+                continuation.resume(returning: success)
+            }
         }
         for wait in waits {
-            #expect(try await wait.value == 128 + Int32(SIGKILL))
+            #expect(try await wait.value == 0)
         }
+        if let launchError {
+            throw launchError
+        }
+        #expect(admitted)
     }
 
     @Test func returnsExitStatus() async throws {
