@@ -25,6 +25,8 @@ import LCShim
 import Logging
 
 public actor ManagedContainer {
+    private static let defaultProcSysRoot = Cgroup2Manager.defaultProcRoot.appending(path: "sys")
+
     public let id: String
     let initProcess: any ContainerProcess
 
@@ -70,14 +72,7 @@ public actor ManagedContainer {
             cgroupsPath = "/container/\(id)"
         }
 
-        // When no network namespace is declared, the OCI runtime uses the VM network.
-        // Private or joined namespaces must receive their sysctls through the runtime.
-        let networkKeys = Self.vmNetworkSysctls(spec: spec, ociRuntimePath: ociRuntimePath)
-        if !networkKeys.isEmpty {
-            try Self.applyNetworkSysctls(networkKeys, log: log)
-            let remainingSysctls = spec.linux?.sysctl?.filter { !networkKeys.keys.contains($0.key) }
-            spec.linux?.sysctl = remainingSysctls
-        }
+        try Self.prepareSysctlsForRuntime(spec: &spec, ociRuntimePath: ociRuntimePath, log: log)
 
         // Subpath mounts point at staging binds from here on; delete() removes them.
         try MountVolumeSubpaths.stage(id: id, spec: &spec, log: log)
@@ -153,6 +148,21 @@ public actor ManagedContainer {
 }
 
 extension ManagedContainer {
+    /// Move only network sysctls out of a runc spec after their VM writes succeed.
+    static func prepareSysctlsForRuntime(
+        spec: inout ContainerizationOCI.Spec,
+        ociRuntimePath: String?,
+        procSysRoot: URL = ManagedContainer.defaultProcSysRoot,
+        log: Logger
+    ) throws {
+        let networkKeys = vmNetworkSysctls(spec: spec, ociRuntimePath: ociRuntimePath)
+        guard !networkKeys.isEmpty else { return }
+
+        try Self.applyNetworkSysctls(networkKeys, procSysRoot: procSysRoot, log: log)
+        let remaining = spec.linux?.sysctl?.filter { !networkKeys.keys.contains($0.key) }
+        spec.linux?.sysctl = remaining
+    }
+
     // removeCgroupWithRetry will remove a cgroup path handling EAGAIN and EBUSY errors and
     // retrying the remove after an exponential timeout
     private func removeCgroupWithRetry() async throws {
@@ -404,10 +414,17 @@ extension ManagedContainer {
     ///
     /// The caller selects only workloads that use the VM network namespace.
     /// Private and joined namespaces receive their settings through the OCI runtime.
-    /// Repeated writes apply the same value.
-    static func applyNetworkSysctls(_ sysctls: [String: String], log: Logger) throws {
+    static func applyNetworkSysctls(
+        _ sysctls: [String: String],
+        procSysRoot: URL = ManagedContainer.defaultProcSysRoot,
+        log: Logger
+    ) throws {
         for (key, value) in sysctls.sorted(by: { $0.key < $1.key }) {
-            let path = "/proc/sys/" + key.replacingOccurrences(of: ".", with: "/")
+            let components = key.split(separator: ".", omittingEmptySubsequences: false)
+            guard components.allSatisfy({ !$0.isEmpty && !$0.contains("/") }) else {
+                throw ContainerizationError(.invalidArgument, message: "invalid sysctl key \(key)")
+            }
+            let path = components.reduce(procSysRoot) { $0.appending(path: String($1)) }.path
             // Raw open/write rather than Data.write(to:): procfs rejects the
             // create-and-rename Foundation may use, and these are single-write files.
             let fd = unsafe open(path, O_WRONLY, 0)
