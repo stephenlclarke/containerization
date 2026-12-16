@@ -1179,6 +1179,42 @@ struct LinuxContainerTests {
 
 }
 
+struct LinuxPodGuestSetupTests {
+    @Test func mountsWorkloadRootAndPodVolumeAndAppliesDNSOverrides() async throws {
+        let manager = RecordingVirtualMachineManager()
+        let pod = try LinuxPod("pod-setup", vmm: manager) {
+            $0.dns = DNS(nameservers: ["192.0.2.1"])
+            $0.volumes = [.init(name: "data", source: .tmpfs(sizeBytes: 4096), format: "tmpfs")]
+        }
+        try await pod.addContainer(
+            "worker",
+            rootfs: .block(format: "ext4", source: "/tmp/rootfs.img", destination: "/", options: ["ro"])
+        ) {
+            $0.dns = DNS(nameservers: ["192.0.2.2"])
+        }
+
+        try await pod.create()
+
+        let vm = try #require(manager.vm)
+        #expect(vm.startCalls == 1)
+        let root = try #require(vm.agent.mountRequests.first { $0.destination == "/run/container/worker/rootfs" })
+        #expect(root.source == "/tmp/rootfs.img")
+        #expect(!root.options.contains("ro"))
+        #expect(vm.agent.mountRequests.contains { $0.type == "tmpfs" && $0.destination == "/run/volumes/data" })
+        #expect(
+            vm.agent.dnsRequests == [
+                .init(location: "/run/container/worker/rootfs", nameservers: ["192.0.2.2"]),
+                .init(location: "/run", nameservers: ["192.0.2.1"]),
+            ])
+
+        let snapshot = await pod.snapshot()
+        #expect(snapshot.state == .running)
+        #expect(snapshot.workloads.map(\.id) == ["worker"])
+        try await pod.stop()
+        #expect(vm.stopCalls == 1)
+    }
+}
+
 private struct StubVirtualMachineManager: VirtualMachineManager {
     func create(config: some VMCreationConfig) async throws -> any VirtualMachineInstance {
         fatalError("StubVirtualMachineManager.create should not be called by LinuxContainerTests")
@@ -1366,6 +1402,11 @@ private final class RecordingVirtualMachineAgent: VirtualMachineAgent, @unchecke
         var sourceRoot: String?
     }
 
+    struct DNSRequest: Equatable {
+        var location: String
+        var nameservers: [String]
+    }
+
     struct WriteRequest: Equatable {
         var path: String
         var data: Data
@@ -1383,6 +1424,7 @@ private final class RecordingVirtualMachineAgent: VirtualMachineAgent, @unchecke
         var createdProcessSpec: Spec?
         var writeRequests: [WriteRequest] = []
         var mountRequests: [MountRequest] = []
+        var dnsRequests: [DNSRequest] = []
         var umountRequests: [String] = []
         var upRequests: [String] = []
         var addressRequests: [InterfaceAddress] = []
@@ -1574,7 +1616,13 @@ private final class RecordingVirtualMachineAgent: VirtualMachineAgent, @unchecke
         storage.withLock { $0.defaultRouteRequests.append(route) }
     }
 
-    func configureDNS(config: DNS, location: String) async throws {}
+    var dnsRequests: [DNSRequest] {
+        storage.withLock { $0.dnsRequests }
+    }
+
+    func configureDNS(config: DNS, location: String) async throws {
+        storage.withLock { $0.dnsRequests.append(.init(location: location, nameservers: config.nameservers)) }
+    }
 
     func configureHosts(config: Hosts, location: String) async throws {}
 
