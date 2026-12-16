@@ -371,6 +371,7 @@ let package = Package(
                 .product(name: "GRPCCore", package: "grpc-swift-2"),
                 "VminitdCore",
                 .product(name: "Logging", package: "swift-log"),
+                .product(name: "SystemPackage", package: "swift-system"),
             ],
             swiftSettings: [.strictMemorySafety()]
         ),

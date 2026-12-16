@@ -23,6 +23,7 @@ import ContainerizationOS
 import Foundation
 import LCShim
 import Logging
+import SystemPackage
 
 public actor ManagedContainer {
     public let id: String
@@ -405,9 +406,17 @@ extension ManagedContainer {
     /// The caller selects only workloads that use the VM network namespace.
     /// Private and joined namespaces receive their settings through the OCI runtime.
     /// Repeated writes apply the same value.
-    static func applyNetworkSysctls(_ sysctls: [String: String], log: Logger) throws {
+    static func applyNetworkSysctls(
+        _ sysctls: [String: String],
+        root: FilePath = FilePath("/proc/sys"),
+        log: Logger
+    ) throws {
         for (key, value) in sysctls.sorted(by: { $0.key < $1.key }) {
-            let path = "/proc/sys/" + key.replacingOccurrences(of: ".", with: "/")
+            let components = key.split(separator: ".", omittingEmptySubsequences: false)
+            guard components.allSatisfy({ !$0.isEmpty && !$0.contains("/") && !$0.utf8.contains(0) }) else {
+                throw ContainerizationError(.invalidArgument, message: "invalid sysctl name \(key)")
+            }
+            let path = components.reduce(root) { $0.appending(String($1)) }.string
             // Raw open/write rather than Data.write(to:): procfs rejects the
             // create-and-rename Foundation may use, and these are single-write files.
             let fd = unsafe open(path, O_WRONLY, 0)
