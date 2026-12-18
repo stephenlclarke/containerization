@@ -98,3 +98,10 @@ targets live under `Tests/`.
 ## Requirements
 
 Apple silicon Mac, macOS 26, Xcode 26. The host-side build uses Xcode's Swift toolchain (`/usr/bin/swift`); the Linux guest is built inside the dev container, so the apple/`container` CLI is required (see the README). The pinned Swift version (`.swift-version`, currently `6.3.0`) tags the dev image and the CI Swift Linux container. Older macOS releases are not supported.
+
+## README
+
+Keep the root README to the project icon and badges, a short description,
+existing demos and documentation links. Put build, install and change details
+in the linked guides under `docs/`. Keep the Container family API site link.
+Run `python3 .github/scripts/check-readme.py` after changing the README.
