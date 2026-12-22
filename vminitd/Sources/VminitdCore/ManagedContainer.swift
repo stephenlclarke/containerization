@@ -20,6 +20,7 @@ import Cgroup
 import ContainerizationError
 import ContainerizationOCI
 import ContainerizationOS
+import CoreProcess
 import Foundation
 import LCShim
 import Logging
@@ -93,7 +94,7 @@ public actor ManagedContainer {
             log.debug("created bundle with spec \(spec.redactingEnvironmentValues())")
 
             cgManager = Cgroup2Manager(
-                group: URL(filePath: cgroupsPath),
+                group: FilePath(cgroupsPath),
                 logger: log
             )
             try cgManager.create()
@@ -110,12 +111,11 @@ public actor ManagedContainer {
 
             if let runtimePath = ociRuntimePath {
                 // Use runc runtime
-                let runtime = ProcessSupervisor.default.getRuncWithReaper(
-                    Runc(
-                        command: runtimePath,
-                        root: "/run/runc"
-                    )
+                var runtime = Runc(
+                    command: runtimePath,
+                    root: "/run/runc"
                 )
+                runtime.commandRunner = ReaperCommandRunner.shared
                 runc = runtime
                 initProcess = try RuncProcess(
                     id: id,
@@ -252,7 +252,7 @@ extension ManagedContainer {
 
     func start(execID: String) async throws -> Int32 {
         let proc = try self.getExecOrInit(execID: execID)
-        return try await ProcessSupervisor.default.start(process: proc)
+        return try await ProcessReaper.default.start(process: proc)
     }
 
     func wait(execID: String) async throws -> ContainerExitStatus {

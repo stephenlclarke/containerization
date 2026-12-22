@@ -18,6 +18,7 @@
 
 import ContainerizationIO
 import ContainerizationOS
+import CoreProcess
 import Foundation
 import LCShim
 import Logging
@@ -277,8 +278,8 @@ extension VsockProxy {
                         ]
                     )
 
-                    try? ProcessSupervisor.default.unregisterFd(clientFile.fileDescriptor)
-                    try? ProcessSupervisor.default.unregisterFd(serverFile.fileDescriptor)
+                    try? FdPoller.default.unregisterFd(clientFile.fileDescriptor)
+                    try? FdPoller.default.unregisterFd(serverFile.fileDescriptor)
                     try? conn.close()
                     try? relayTo.close()
                     c.resume()
@@ -357,11 +358,11 @@ extension VsockProxy {
 
                 try registrationLock.withLock { registered in
                     do {
-                        try ProcessSupervisor.default.registerFd(clientFile.fileDescriptor, mask: [.input, .output, .remoteHangup], handler: clientEvent)
+                        try FdPoller.default.registerFd(clientFile.fileDescriptor, mask: [.input, .output, .remoteHangup], handler: clientEvent)
                         do {
-                            try ProcessSupervisor.default.registerFd(serverFile.fileDescriptor, mask: [.input, .output, .remoteHangup], handler: serverEvent)
+                            try FdPoller.default.registerFd(serverFile.fileDescriptor, mask: [.input, .output, .remoteHangup], handler: serverEvent)
                         } catch {
-                            try? ProcessSupervisor.default.unregisterFd(clientFile.fileDescriptor)
+                            try? FdPoller.default.unregisterFd(clientFile.fileDescriptor)
                             throw error
                         }
                         registered = true

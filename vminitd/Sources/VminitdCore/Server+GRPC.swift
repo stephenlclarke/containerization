@@ -882,13 +882,6 @@ extension Initd: Com_Apple_Containerization_Sandbox_V3_SandboxContext.SimpleServ
         let operation: Com_Apple_Containerization_Sandbox_V3_FilesystemOperationRequest.OneOf_Operation
         let containerFilesystem: ProcessFilesystemDescriptors
         do {
-            if !request.hasContainerID {
-                throw ContainerizationError(
-                    .invalidArgument,
-                    message: "containerID is required"
-                )
-            }
-
             guard let requestedOperation = request.operation else {
                 throw ContainerizationError(
                     .invalidArgument,
@@ -896,11 +889,22 @@ extension Initd: Com_Apple_Containerization_Sandbox_V3_SandboxContext.SimpleServ
                 )
             }
 
+            if !request.hasContainerID {
+                guard path.isAbsolute else {
+                    throw RPCError(code: .invalidArgument, message: "path must be absolute")
+                }
+                let root = try openRootDirectory("/")
+                defer { close(root) }
+                try doFilesystemOperation(root: root, path: path, operation: requestedOperation)
+                return .init()
+            }
             let container = try await state.get(container: request.containerID)
             operation = requestedOperation
             containerFilesystem = try await container.duplicateFilesystemContext()
         } catch let error as ContainerizationError {
             throw error.toRPCError(operation: "filesystemOperation")
+        } catch let error as RPCError {
+            throw error
         } catch {
             throw RPCError(code: .internalError, message: "filesystemOperation", cause: error)
         }

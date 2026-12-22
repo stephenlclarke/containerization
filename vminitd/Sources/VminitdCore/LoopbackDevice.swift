@@ -18,6 +18,7 @@
 
 import CShim
 import ContainerizationError
+import CoreShim
 import Foundation
 
 #if canImport(Musl)

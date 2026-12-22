@@ -14,8 +14,8 @@
 // limitations under the License.
 //===----------------------------------------------------------------------===//
 
-import ContainerizationError
-import ContainerizationExtras
+import CoreError
+import CoreNetwork
 import Foundation
 
 /// The address scope applied to one workload interface assignment.

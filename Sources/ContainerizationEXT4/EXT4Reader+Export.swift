@@ -164,7 +164,10 @@ extension EXT4.EXT4Reader {
 
         let size = (UInt64(inode.sizeHigh) << 32) | UInt64(inode.sizeLow)
         entry.path = path.description
-        entry.size = Int64(size)
+        guard let entrySize = Int64(exactly: size) else {
+            throw EXT4.Error.invalidExtents
+        }
+        entry.size = entrySize
         entry.permissions = mode_t(inode.mode)
         entry.group = gid_t(inode.gidHigh) << 16 | gid_t(inode.gid)
         entry.owner = uid_t(inode.uidHigh) << 16 | uid_t(inode.uid)
@@ -222,6 +225,10 @@ extension EXT4.EXT4Reader {
     }
 
     public static func readInlineExtendedAttributes(from buffer: [UInt8]) throws -> [EXT4.ExtendedAttribute] {
+        // The buffer can be short: a read near the end of an image returns fewer bytes than were asked for.
+        guard buffer.count >= 4 else {
+            throw EXT4.FileXattrsState.Error.missingXAttrHeader
+        }
         let header = buffer[0..<4].withUnsafeBytes { $0.loadLittleEndian(as: UInt32.self) }
         if header != EXT4.XAttrHeaderMagic {
             throw EXT4.FileXattrsState.Error.missingXAttrHeader
@@ -235,6 +242,10 @@ extension EXT4.EXT4Reader {
     }
 
     public static func readBlockExtendedAttributes(from buffer: [UInt8]) throws -> [EXT4.ExtendedAttribute] {
+        // The buffer can be short: a read near the end of an image returns fewer bytes than were asked for.
+        guard buffer.count >= 4 else {
+            throw EXT4.FileXattrsState.Error.missingXAttrHeader
+        }
         let header = buffer[0..<4].withUnsafeBytes { $0.loadLittleEndian(as: UInt32.self) }
         if header != EXT4.XAttrHeaderMagic {
             throw EXT4.FileXattrsState.Error.missingXAttrHeader

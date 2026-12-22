@@ -94,9 +94,9 @@ struct RegistryNetworkTests: ~Copyable {
     @Test func pingWithInvalidCredentials() async throws {
         let authentication = BasicAuthentication(username: "foo", password: "bar")
         let client = RegistryClient(host: "ghcr.io", authentication: authentication)
-        let error = await #expect(throws: RegistryClient.Error.self) { try await client.ping() }
+        let error = try await #require(throws: RegistryClient.Error.self) { try await client.ping() }
         guard case .invalidStatus(_, let status, let reason) = error else {
-            throw error!
+            throw error
         }
         #expect(status == .unauthorized)
         #expect(reason == "access denied or wrong credentials")
