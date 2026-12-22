@@ -18,6 +18,7 @@
 
 import ContainerizationError
 import Foundation
+import SystemPackage
 import Testing
 
 @testable import Cgroup
@@ -49,8 +50,8 @@ struct Cgroup2ManagerProcessTests {
         )
 
         let events = try Cgroup2Manager(
-            mountPoint: root,
-            group: group
+            mountPoint: FilePath(root.path),
+            group: FilePath(group.path)
         ).getMemoryEvents()
 
         #expect(events.oomGroupKill == 6)
@@ -71,7 +72,7 @@ struct Cgroup2ManagerProcessTests {
         let cpuWeight = cgroup.appending(path: "cpu.weight")
         try Data().write(to: cpuWeight)
 
-        let manager = Cgroup2Manager(mountPoint: root, group: group)
+        let manager = Cgroup2Manager(mountPoint: FilePath(root.path), group: FilePath(group.path))
         try manager.applyResources(resources: .init(cpu: .init(shares: 512)))
 
         #expect(try String(contentsOf: cpuWeight, encoding: .utf8) == "59")
@@ -91,7 +92,7 @@ struct Cgroup2ManagerProcessTests {
         try Data().write(to: cpuSet)
         try Data().write(to: memoryNodes)
 
-        let manager = Cgroup2Manager(mountPoint: root, group: group)
+        let manager = Cgroup2Manager(mountPoint: FilePath(root.path), group: FilePath(group.path))
         try manager.applyResources(resources: .init(cpu: .init(cpus: "0-1")))
 
         #expect(try String(contentsOf: memoryNodes, encoding: .utf8) == "0")
@@ -108,7 +109,7 @@ struct Cgroup2ManagerProcessTests {
         let cpuMax = cgroup.appending(path: "cpu.max")
         try Data().write(to: cpuMax)
 
-        let manager = Cgroup2Manager(mountPoint: root, group: group)
+        let manager = Cgroup2Manager(mountPoint: FilePath(root.path), group: FilePath(group.path))
         try manager.applyResources(resources: .init(cpu: .init(quota: -1, period: 100_000)))
 
         #expect(try String(contentsOf: cpuMax, encoding: .utf8) == "max 100000")
@@ -201,7 +202,7 @@ struct Cgroup2ManagerProcessTests {
         try Data().write(to: freeze)
         try "populated 1\nfrozen 1\n".write(to: events, atomically: true, encoding: .utf8)
 
-        let manager = Cgroup2Manager(mountPoint: root, group: group)
+        let manager = Cgroup2Manager(mountPoint: FilePath(root.path), group: FilePath(group.path))
         try manager.setFrozen(true)
         #expect(try String(contentsOf: freeze, encoding: .utf8) == "1")
 

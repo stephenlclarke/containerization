@@ -19,6 +19,7 @@
 import Cgroup
 import ContainerizationError
 import ContainerizationOCI
+import SystemPackage
 import Foundation
 import Testing
 
@@ -41,7 +42,7 @@ struct Cgroup2ManagerUnifiedTests {
         for f in files {
             #expect(FileManager.default.createFile(atPath: dir.appending(path: f).path, contents: nil))
         }
-        return (Cgroup2Manager(mountPoint: root, group: URL(filePath: "/c")), dir)
+        return (Cgroup2Manager(mountPoint: FilePath(root.path), group: FilePath("/c")), dir)
     }
 
     private func read(_ dir: URL, _ file: String) throws -> String {
