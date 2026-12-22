@@ -17,7 +17,6 @@
 import ArgumentParser
 import Cgroup
 import ContainerizationNetlink
-import ContainerizationOCI
 import ContainerizationOS
 import CoreOCI
 import FoundationEssentials
