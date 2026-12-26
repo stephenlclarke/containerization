@@ -175,7 +175,10 @@ struct SkipTest: Swift.Error, CustomStringConvertible {
 @main
 struct IntegrationSuite: AsyncParsableCommand {
     static let appRoot: URL = {
-        FileManager.default.urls(
+        if let path = ProcessInfo.processInfo.environment["CONTAINERIZATION_INTEGRATION_APP_ROOT"] {
+            return URL(filePath: path, directoryHint: .isDirectory)
+        }
+        return FileManager.default.urls(
             for: .applicationSupportDirectory,
             in: .userDomainMask
         ).first!
@@ -194,7 +197,13 @@ struct IntegrationSuite: AsyncParsableCommand {
     }()
 
     static let _testDir: URL = {
-        FileManager.default.uniqueTemporaryDirectory(create: true)
+        let fm = FileManager.default
+        if let path = ProcessInfo.processInfo.environment["CONTAINERIZATION_INTEGRATION_TEMP_ROOT"] {
+            let workspace = URL(filePath: path, directoryHint: .isDirectory).appending(path: UUID().uuidString)
+            try? fm.createDirectory(at: workspace, withIntermediateDirectories: true)
+            return workspace
+        }
+        return fm.uniqueTemporaryDirectory(create: true)
     }()
 
     static var testDir: URL {
@@ -218,6 +227,9 @@ struct IntegrationSuite: AsyncParsableCommand {
 
     @Option(name: .shortAndLong, help: "Path to a kernel binary")
     var kernel: String = Self.defaultKernelPath
+
+    @Option(name: .long, help: "Path to a prebuilt ext4 guest filesystem")
+    var initfs: String?
 
     #if arch(arm64)
     private static let kernelCandidates = ["./bin/vmlinux-arm64"]
@@ -261,8 +273,11 @@ struct IntegrationSuite: AsyncParsableCommand {
         let reference = "ghcr.io/linuxcontainers/alpine:3.20"
         let store = Self.imageStore
 
-        let initImage = try await store.getInitImage(reference: Self.initImage)
-        let initfs = try await {
+        let initfs: Containerization.Mount = try await {
+            if let initfs = self.initfs {
+                return .block(format: "ext4", source: URL(filePath: initfs).absolutePath(), destination: "/", options: ["ro"])
+            }
+            let initImage = try await store.getInitImage(reference: Self.initImage)
             let p = Self.binPath(name: "init.block")
             do {
                 return try await initImage.initBlock(at: p, for: .linuxArm)
@@ -546,6 +561,7 @@ struct IntegrationSuite: AsyncParsableCommand {
             Test("container copy out missing source does not block lifecycle", testCopyOutMissingSourceDoesNotBlockLifecycle),
             Test("container copy in does not escape rootfs via symlink", testCopyInDoesNotEscapeRootfsViaSymlink),
             Test("container copy out does not escape rootfs via symlink", testCopyOutDoesNotEscapeRootfsViaSymlink),
+            Test("container copy archive round trip", testCopyArchiveRoundTrip),
             Test("container copy large file", testCopyLargeFile),
             Test("container copy in directory", testCopyInDirectory),
             Test("container copy out directory", testCopyOutDirectory),

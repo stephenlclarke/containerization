@@ -194,8 +194,9 @@ final class RuncStandardIO: RuncProcess.IO & Sendable {
         self.state = Mutex(State())
     }
 
-    // NOP for non-terminal
-    func attachConsole(fd: Int32) throws {}
+    func attachConsole(fd _: Int32) throws {
+        // Only terminal sessions attach a console descriptor.
+    }
 
     func create() throws {
         try self.state.withLock {
@@ -292,7 +293,7 @@ final class RuncStandardIO: RuncProcess.IO & Sendable {
         }
     }
 
-    func resize(size: Terminal.Size) throws {
+    func resize(size _: Terminal.Size) throws {
         throw ContainerizationError(.unsupported, message: "resize not supported for standard IO")
     }
 

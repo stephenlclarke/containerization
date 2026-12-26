@@ -21,7 +21,22 @@ import Testing
 
 @testable import vmexec
 
+#if canImport(Glibc)
+import Glibc
+#elseif canImport(Musl)
+import Musl
+#endif
+
 struct MountTests {
+    #if os(Linux)
+    @Test func execRecognisesTheCurrentUserNamespace() throws {
+        #expect(try ExecCommand.userNamespaceMatchesCurrent(parentPid: Int(getpid())))
+        #expect(throws: (any Error).self) {
+            try ExecCommand.userNamespaceMatchesCurrent(parentPid: Int(Int32.max))
+        }
+    }
+    #endif
+
     @Test func concurrentConsoleConfigurationIsAtomic() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let dev = root.appendingPathComponent("dev")

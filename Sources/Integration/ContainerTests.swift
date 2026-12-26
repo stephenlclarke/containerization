@@ -16,6 +16,7 @@
 
 import ArgumentParser
 import Containerization
+import ContainerizationArchive
 import ContainerizationEXT4
 import ContainerizationError
 import ContainerizationExtras
@@ -3154,14 +3155,76 @@ extension IntegrationSuite {
                 }
             }
 
+            let payload = Data((0..<256).map(UInt8.init))
+            let hostSource = hostDestination.deletingLastPathComponent().appendingPathComponent("recovery-input.bin")
+            try payload.write(to: hostSource)
+            let guestPath = URL(filePath: "/tmp/recovery.bin")
+            try await container.copyIn(from: hostSource, to: guestPath)
+            try await container.copyOut(from: guestPath, to: hostDestination)
+            let recoveredPayload = try Data(contentsOf: hostDestination)
+            guard recoveredPayload == payload else {
+                throw IntegrationError.assert(msg: "copy round trip changed bytes after the failed copy")
+            }
+
             let exec = try await container.exec("after-missing-copy") { config in
-                config.arguments = ["true"]
+                config.arguments = ["test", "-f", guestPath.path]
             }
             try await exec.start()
             let status = try await exec.wait()
             try await exec.delete()
             guard status.exitCode == 0 else {
                 throw IntegrationError.assert(msg: "container lifecycle remained blocked after copyOut failure")
+            }
+
+            try await container.kill(.kill)
+            try await container.wait()
+            try await container.stop()
+        } catch {
+            try? await container.stop()
+            throw error
+        }
+    }
+
+    func testCopyArchiveRoundTrip() async throws {
+        let id = "test-copy-archive-roundtrip"
+        let bs = try await bootstrap(id)
+        let directory = Self.testDir.appending(component: id)
+        let input = directory.appending(component: "input")
+        try FileManager.default.createDirectory(at: input, withIntermediateDirectories: true)
+        let payload = Data((0..<256).map(UInt8.init))
+        try payload.write(to: input.appending(component: "payload.bin"))
+
+        let inputArchive = directory.appending(component: "input.tar")
+        let outputArchive = directory.appending(component: "output.tar")
+        let archiveWriter = try ArchiveWriter(configuration: .init(format: .pax, filter: .none))
+        try archiveWriter.open(file: inputArchive)
+        try archiveWriter.archiveDirectory(input)
+        try archiveWriter.finishEncoding()
+        try Data().write(to: outputArchive)
+
+        let container = try LinuxContainer(id, rootfs: bs.rootfs, vmm: bs.vmm) { config in
+            config.process.arguments = ["sleep", "100"]
+            config.bootLog = bs.bootLog
+        }
+
+        do {
+            try await container.create()
+            try await container.start()
+
+            let reader = try FileHandle(forReadingFrom: inputArchive)
+            defer { try? reader.close() }
+            let writer = try FileHandle(forWritingTo: outputArchive)
+            defer { try? writer.close() }
+            let guestDirectory = URL(filePath: "/tmp/archive-roundtrip")
+            try await container.copyIn(archive: reader, to: guestDirectory, chunkSize: 127)
+            try await container.copyOut(from: guestDirectory, to: writer, copyContents: true, chunkSize: 131)
+            let extracted = directory.appending(component: "extracted")
+            try FileManager.default.createDirectory(at: extracted, withIntermediateDirectories: true)
+            let archiveReader = try ArchiveReader(file: outputArchive)
+            _ = try archiveReader.extractContents(to: extracted, preserveOwnership: false)
+            let actual = try Data(contentsOf: extracted.appending(component: "payload.bin"))
+            guard actual == payload else {
+                throw IntegrationError.assert(msg: "archive stream round trip changed payload bytes")
             }
 
             try await container.kill(.kill)

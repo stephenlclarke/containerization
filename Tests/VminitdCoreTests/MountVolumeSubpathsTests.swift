@@ -66,6 +66,32 @@ struct MountVolumeSubpathsTests {
             .contains { $0.split(separator: " ").dropFirst(4).first == Substring(path) }
     }
 
+    @Test func leavesOrdinaryMountsUntouched() throws {
+        let root = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let mount = ContainerizationOCI.Mount(type: "none", source: root.path, destination: "/volume", options: ["bind"])
+        var specification = spec([mount])
+
+        try MountVolumeSubpaths.stage(id: "ctr", spec: &specification, root: root, log: log)
+
+        #expect(specification.mounts.first?.source == root.path)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: root.path).isEmpty)
+    }
+
+    @Test func removesStagingEntriesWithoutTouchingOtherContainers() throws {
+        let root = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let stage = root.appending(path: "ctr")
+        let other = root.appending(path: "other")
+        try FileManager.default.createDirectory(at: stage.appending(path: "0"), withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+        try Data("placeholder".utf8).write(to: stage.appending(path: "1"))
+
+        MountVolumeSubpaths.remove(id: "ctr", root: root, log: log)
+
+        #expect(try FileManager.default.contentsOfDirectory(atPath: root.path) == ["other"])
+    }
+
     @Test(.enabled(if: canBind))
     func stagesSubpathMountsAndRewritesThem() throws {
         let volume = try makeTempDirectory()
