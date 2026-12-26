@@ -28,7 +28,7 @@ import NIOCore
 import NIOPosix
 
 public final class Initd: Sendable {
-    static let PID: Int32 = 1
+    static let initProcessID: Int32 = 1
 
     public actor State {
         private(set) var containers: [String: ManagedContainer] = [:]
@@ -170,7 +170,7 @@ public final class Initd: Sendable {
                     id: id,
                     stdio: stdio,
                     bundle: bundle,
-                    owningPid: Initd.PID,
+                    owningPid: Initd.initProcessID,
                     cgroup: cgroup,
                     log: log
                 )

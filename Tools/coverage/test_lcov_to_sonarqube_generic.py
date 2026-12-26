@@ -18,6 +18,8 @@
 """Tests for the LCOV-to-SonarQube converter."""
 
 import importlib.util
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -51,6 +53,28 @@ class ConverterTests(unittest.TestCase):
                 encoding="utf-8",
             )
             self.assertEqual(lcov.parse_lcov(report, root), {"Sources/API.swift": {1: True, 2: False}})
+
+    def test_combines_coverage_across_reports_and_records(self) -> None:
+        """A covered line stays covered when another run does not execute it."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "mac.lcov").write_text(
+                "SF:Sources/API.swift\nDA:1,1\nDA:2,0\nend_of_record\n", encoding="utf-8"
+            )
+            (root / "linux.lcov").write_text(
+                "SF:Sources/API.swift\nDA:1,0\nDA:2,2\nend_of_record\n"
+                "SF:Sources/API.swift\nDA:2,0\nDA:3,0\nend_of_record\n",
+                encoding="utf-8",
+            )
+            subprocess.run(
+                [sys.executable, lcov.__file__, "mac.lcov", "coverage.xml", "linux.lcov"],
+                cwd=root,
+                check=True,
+            )
+            text = (root / "coverage.xml").read_text(encoding="utf-8")
+            self.assertIn('lineNumber="1" covered="true"', text)
+            self.assertIn('lineNumber="2" covered="true"', text)
+            self.assertIn('lineNumber="3" covered="false"', text)
 
     def test_write_xml_preserves_line_states(self) -> None:
         """Both covered and uncovered lines are represented."""

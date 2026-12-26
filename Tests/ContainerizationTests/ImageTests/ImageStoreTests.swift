@@ -20,6 +20,7 @@ import ContainerizationArchive
 import ContainerizationError
 import ContainerizationExtras
 import ContainerizationOCI
+import Crypto
 import Foundation
 import Testing
 
@@ -68,6 +69,44 @@ public class ImageStoreTests: ContainsAuth {
                 ]
             ) != nil
         )
+    }
+
+    @Test func initImageRecordsUncompressedDiffID() async throws {
+        // An empty tar with trailing zero blocks; exercise multiple digest reads.
+        let tar = Data(repeating: 0, count: 192 * 1024)
+        let url = self.dir.appendingPathComponent("empty.tar.gz")
+        let writer = try ArchiveWriter(format: .raw, filter: .gzip, file: url)
+        let entry = WriteEntry()
+        entry.path = "empty.tar"
+        entry.fileType = .regular
+        entry.size = numericCast(tar.count)
+        try writer.writeEntry(entry: entry, data: tar)
+        try writer.finishEncoding()
+
+        let product = try await InitImage.create(
+            reference: "test.local/guest:diffid", rootfs: url, platform: .current,
+            imageStore: self.store, contentStore: self.store.contentStore)
+        let config = try await product.image.config(for: .current)
+        let manifest = try await product.image.manifest(for: .current)
+        let compressed = try Data(contentsOf: url)
+        #expect(config.rootfs.diffIDs == [SHA256.hash(data: tar).digestString])
+        #expect(manifest.layers.map(\.digest) == [SHA256.hash(data: compressed).digestString])
+    }
+
+    @Test(arguments: [
+        [UInt8]("not gzip".utf8),
+        [0x1f, 0x8b, 0x08],
+        // Empty deflate stream with its gzip trailer missing.
+        [0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 255, 3, 0],
+        // Complete member, but the CRC32 of empty input must be zero.
+        [0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 255, 3, 0, 1, 0, 0, 0, 0, 0, 0, 0],
+    ])
+    func initImageRejectsInvalidGzipLayer(bytes: [UInt8]) async throws {
+        let url = self.dir.appendingPathComponent("\(UUID().uuidString).tar.gz")
+        try Data(bytes).write(to: url)
+        await #expect(throws: (any Error).self) {
+            try await InitImage.create(reference: "test.local/guest:truncated", rootfs: url, platform: .current, imageStore: self.store, contentStore: self.store.contentStore)
+        }
     }
 
     @Test func testImageStoreOperation() async throws {

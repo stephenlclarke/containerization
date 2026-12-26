@@ -2252,17 +2252,21 @@ extension Initd: Com_Apple_Containerization_Sandbox_V3_SandboxContext.SimpleServ
             }
 
             if wantFilesystem {
-                $0.filesystem = filesystemStats.map { entry in
-                    .with {
-                        $0.mountPoint = entry.mountPoint
-                        $0.blockSize = entry.stat.f_bsize
-                        $0.blocks = entry.stat.f_blocks
-                        $0.freeBlocks = entry.stat.f_bfree
-                        $0.inodes = entry.stat.f_files
-                        $0.freeInodes = entry.stat.f_ffree
-                    }
-                }
+                $0.filesystem = filesystemStats.map(Self.filesystemStatsToProto)
             }
+        }
+    }
+
+    private static func filesystemStatsToProto(
+        _ entry: (mountPoint: String, stat: CZ_Statfs)
+    ) -> Com_Apple_Containerization_Sandbox_V3_FilesystemStats {
+        .with {
+            $0.mountPoint = entry.mountPoint
+            $0.blockSize = entry.stat.f_bsize
+            $0.blocks = entry.stat.f_blocks
+            $0.freeBlocks = entry.stat.f_bfree
+            $0.inodes = entry.stat.f_files
+            $0.freeInodes = entry.stat.f_ffree
         }
     }
 

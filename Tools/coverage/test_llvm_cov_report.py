@@ -68,6 +68,15 @@ class DiscoveryTests(unittest.TestCase):
             executable = make_bundle(root, "containerizationPackageTests", darwin=False)
             self.assertEqual(coverage.discover_test_executables(root), [executable])
 
+    def test_discovers_linux_test_executable(self) -> None:
+        """On Linux SwiftPM can emit the test executable as a flat .xctest file."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            executable = root / "containerizationPackageTests.xctest"
+            executable.write_bytes(b"fixture")
+            executable.chmod(0o755)
+            self.assertEqual(coverage.discover_test_executables(root), [executable.resolve()])
+
     def test_rejects_empty_build_products(self) -> None:
         """Missing test instrumentation fails before llvm-cov runs."""
         with tempfile.TemporaryDirectory() as directory:

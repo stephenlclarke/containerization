@@ -77,7 +77,7 @@ final class ProcessSupervisor: Sendable {
 
     static let `default` = ProcessSupervisor()
 
-    private init() {
+    init() {
         let queue = DispatchQueue(label: "process-supervisor")
         self.source = DispatchSource.makeSignalSource(signal: SIGCHLD, queue: queue)
         self.queue = queue
