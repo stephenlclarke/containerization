@@ -405,10 +405,16 @@ update-libarchive-source:
 	@cp "$(LIBARCHIVE_LOCAL_DIR)/COPYING" Sources/ContainerizationArchive/CArchive/COPYING
 	@rm -rf "$(LIBARCHIVE_LOCAL_DIR)"
 
+coverage_test = $(SWIFT) test --enable-code-coverage $(SWIFT_CONFIGURATION)
+full_coverage_test = $(coverage_test)
+ifeq ($(GITHUB_REPOSITORY):$(GITHUB_ACTIONS):$(RUNNER_ENVIRONMENT):$(UNAME_S),stephenlclarke/containerization:true:github-hosted:Darwin)
+full_coverage_test = /bin/bash Tools/coverage/test-hosted-macos.sh "$(SWIFT)" $(SWIFT_CONFIGURATION)
+endif
+
 .PHONY: test
 test:
 	@echo Testing all test targets...
-	@$(SWIFT) test --enable-code-coverage $(SWIFT_CONFIGURATION) $(if $(strip $(FILTER)),--filter '$(strip $(FILTER))')
+	@$(if $(strip $(FILTER)),$(coverage_test) --filter '$(strip $(FILTER))',$(full_coverage_test))
 
 .PHONY: coverage-tools-test
 coverage-tools-test:
@@ -417,7 +423,7 @@ coverage-tools-test:
 .PHONY: coverage
 coverage: coverage-tools-test
 	@echo Testing all test targets with code coverage...
-	@$(SWIFT) test --enable-code-coverage $(SWIFT_CONFIGURATION)
+	@$(full_coverage_test)
 	@echo Generating code coverage report...
 	@python3 "$(COV_REPORT_TOOL)" show \
 		--build-bin-dir "$(BUILD_BIN_DIR)" \
