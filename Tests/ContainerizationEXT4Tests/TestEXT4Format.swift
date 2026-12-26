@@ -252,6 +252,7 @@ struct Ext4FormatTests: ~Copyable {
             try formatter.close()
 
             let file = try FileHandle(forReadingFrom: fsPath.url)
+            defer { try? file.close() }
             fsync(file.fileDescriptor)
 
             let fileSize = try file.seekToEnd()
@@ -320,6 +321,7 @@ struct Ext4FormatTests: ~Copyable {
             try formatter.close()
 
             let file = try FileHandle(forReadingFrom: fsPath.url)
+            defer { try? file.close() }
             fsync(file.fileDescriptor)
 
             let fileSize = try file.seekToEnd()
@@ -349,6 +351,7 @@ struct Ext4FormatTests: ~Copyable {
         try formatter.close()
 
         let file = try FileHandle(forReadingFrom: fsPath.url)
+        defer { try? file.close() }
         #expect(try file.seekToEnd() == 128.mib())
     }
 
@@ -396,6 +399,7 @@ struct Ext4FormatTests: ~Copyable {
             try formatter.close()
 
             let file = try FileHandle(forReadingFrom: fsPath.url)
+            defer { try? file.close() }
             let fileSize = try file.seekToEnd()
             let ext4 = try EXT4.EXT4Reader(blockDevice: fsPath)
             let sb = ext4.superBlock
@@ -464,6 +468,7 @@ struct Ext4FormatEmptyRangeTests {
         try formatter.close()
 
         let file = try FileHandle(forReadingFrom: fsPath.url)
+        defer { try? file.close() }
         #expect(try file.seekToEnd() == 160.mib())
 
         let ext4 = try EXT4.EXT4Reader(blockDevice: fsPath)
@@ -494,6 +499,7 @@ struct Ext4FormatEmptyRangeTests {
         let expectedBlocks = UInt64(ext4.superBlock.blocksPerGroup) + 1
 
         let file = try FileHandle(forReadingFrom: fsPath.url)
+        defer { try? file.close() }
         #expect(try file.seekToEnd() == expectedBlocks * ext4.blockSize)
         #expect(filesystemBlocks == expectedBlocks)
 

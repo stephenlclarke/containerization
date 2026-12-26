@@ -558,6 +558,37 @@ public enum FileDescriptorOps {
         return 0
     }
 
+    private static func withOpenDirectory(
+        _ fd: FileDescriptor,
+        _ relativeComponents: ArraySlice<FilePath.Component>,
+        completion: (FileDescriptor) throws -> Void
+    ) throws {
+        guard let currentComponent = relativeComponents.first else {
+            try completion(fd)
+            return
+        }
+
+        let componentFd = openat(fd.rawValue, currentComponent.string, O_NOFOLLOW | O_RDONLY | O_DIRECTORY)
+        guard componentFd >= 0 else {
+            switch errno {
+            case ELOOP:
+                throw Error.cannotFollowSymlink
+            case ENOENT, ENOTDIR:
+                throw Error.invalidPathComponent
+            default:
+                throw Error.systemError("directory open during file descriptor traversal", errno)
+            }
+        }
+
+        let componentFileDescriptor = FileDescriptor(rawValue: componentFd)
+        defer { try? componentFileDescriptor.close() }
+        try withOpenDirectory(
+            componentFileDescriptor,
+            relativeComponents.dropFirst(),
+            completion: completion
+        )
+    }
+
     private static func enumerateHelper(
         _ fd: FileDescriptor,
         relativePath: FilePath,

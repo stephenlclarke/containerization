@@ -278,7 +278,10 @@ extension ArchiveReader {
     /// Rejects member paths that escape the root directory or traverse
     /// symbolic links, and uses a "last entry wins" replacement policy
     /// for an existing file at a path to be extracted.
-    /// Absolute member names are extracted beneath `directory`; parent traversal is rejected.
+    ///
+    /// Absolute member names are extracted beneath `directory` with the leading
+    /// slash removed, matching the default behavior of `bsdtar`. Member names
+    /// containing a `..` component are rejected and reported in the returned list.
     public func extractContents(to directory: URL, preserveOwnership: Bool = true) throws -> [String] {
         try extractContents(
             to: directory,

@@ -52,13 +52,14 @@ public final class Epoll: Sendable {
 
         public static let input = Mask(rawValue: epollMask(EPOLLIN))
         public static let output = Mask(rawValue: epollMask(EPOLLOUT))
+        public static let remoteHangup = Mask(rawValue: epollMask(EPOLLRDHUP))
 
         public var isHangup: Bool {
             !self.isDisjoint(with: Mask(rawValue: epollMask(EPOLLHUP) | epollMask(EPOLLERR)))
         }
 
         public var isRemoteHangup: Bool {
-            !self.isDisjoint(with: Mask(rawValue: epollMask(EPOLLRDHUP)))
+            self.contains(.remoteHangup)
         }
 
         public var readyToRead: Bool {

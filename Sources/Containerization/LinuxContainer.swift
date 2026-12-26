@@ -249,6 +249,13 @@ public final class LinuxContainer: Container, Sendable {
         /// UID and GID range. This isolates Linux credentials and capabilities
         /// within the guest; it does not create or join a macOS user namespace.
         public var privateUserNamespace: Bool = false
+        /// Additional CPU cores to allocate for the virtual machine on top
+        /// of the container's configured `cpus` value.
+        public var cpuOverhead: Int = 1
+        /// Additional memory in bytes to allocate for the virtual machine
+        /// on top of the container's configured `memoryInBytes` value.
+        /// The total is aligned to a 1 MiB boundary.
+        public var memoryOverhead: UInt64 = 128.mib()
         /// Virtual graphics device configuration.
         public var graphics: GraphicsConfiguration = .disabled
         /// Legacy virtio-gpu switch. Prefer ``graphics`` to avoid order-dependent configuration.
@@ -273,6 +280,11 @@ public final class LinuxContainer: Container, Sendable {
                 }
             }
         }
+        /// cgroup v2 files to write in the container's cgroup, as OCI
+        /// `linux.resources.unified`: file name to value, for example
+        /// `["memory.oom.group": "1"]`. The guest writes them after the limits
+        /// above, so a key here wins over them, as in runc.
+        public var unified: [String: String] = [:]
 
         public init() {}
 
@@ -312,6 +324,8 @@ public final class LinuxContainer: Container, Sendable {
             hostIPCNamespace: Bool = false,
             hostUTSNamespace: Bool = false,
             privateUserNamespace: Bool = false,
+            cpuOverhead: Int = 1,
+            memoryOverhead: UInt64 = 128.mib(),
             graphicsDevice: Bool = false,
             graphicsDisplay: Bool = false,
             graphics: GraphicsConfiguration? = nil
@@ -351,6 +365,8 @@ public final class LinuxContainer: Container, Sendable {
             self.hostIPCNamespace = hostIPCNamespace
             self.hostUTSNamespace = hostUTSNamespace
             self.privateUserNamespace = privateUserNamespace
+            self.cpuOverhead = cpuOverhead
+            self.memoryOverhead = memoryOverhead
             self.graphics = graphics ?? (graphicsDisplay ? .display() : (graphicsDevice ? .virtioDevice : .disabled))
         }
     }
@@ -549,7 +565,7 @@ public final class LinuxContainer: Container, Sendable {
     ///     rootfs as the lower layer and this as the upper layer. Must be a block device.
     ///     The `destination` field is ignored as mounting is handled internally.
     ///   - vmm: The virtual machine manager that will handle launching the VM for the container.
-    ///   - vm: The size of the VM the container runs in.
+    ///   - vm: The VM size. If omitted, uses the container limits plus its configured overhead.
     ///   - logger: Optional logger for container operations.
     ///   - configuration: A closure that configures the container by modifying the Configuration instance.
     public convenience init(
@@ -557,7 +573,7 @@ public final class LinuxContainer: Container, Sendable {
         rootfs: Mount,
         writableLayer: Mount? = nil,
         vmm: VirtualMachineManager,
-        vm: VMResources = .default,
+        vm: VMResources? = nil,
         logger: Logger? = nil,
         configuration: (inout Configuration) throws -> Void
     ) throws {
@@ -584,7 +600,7 @@ public final class LinuxContainer: Container, Sendable {
     ///     rootfs as the lower layer and this as the upper layer. Must be a block device.
     ///     The `destination` field is ignored as mounting is handled internally.
     ///   - vmm: The virtual machine manager that will handle launching the VM for the container.
-    ///   - vm: The size of the VM the container runs in.
+    ///   - vm: The VM size. If omitted, uses the container limits plus its configured overhead.
     ///   - configuration: The container configuration specifying process, resources, networking, and other settings.
     ///   - logger: Optional logger for container operations.
     public init(
@@ -592,7 +608,7 @@ public final class LinuxContainer: Container, Sendable {
         rootfs: Mount,
         writableLayer: Mount? = nil,
         vmm: VirtualMachineManager,
-        vm: VMResources = .default,
+        vm: VMResources? = nil,
         configuration: LinuxContainer.Configuration,
         logger: Logger? = nil
     ) throws {
@@ -629,7 +645,21 @@ public final class LinuxContainer: Container, Sendable {
         }
         self.id = id
         self.vmm = vmm
-        self.vm = vm
+        if let vm {
+            self.vm = vm
+        } else {
+            let (cpus, overflow) = configuration.cpus.addingReportingOverflow(configuration.cpuOverhead)
+            guard !overflow, cpus > 0 else {
+                throw ContainerizationError(.invalidArgument, message: "VM CPU count including overhead is out of range")
+            }
+            self.vm = try VMResources(
+                cpus: cpus,
+                memoryInBytes: Self.virtualMachineMemoryTarget(
+                    workloadMemoryInBytes: configuration.memoryInBytes,
+                    overheadInBytes: configuration.memoryOverhead
+                )
+            )
+        }
         self.hostVsockPorts = VsockPortAllocator(base: 0x1000_0000)
         self.guestVsockPorts = Atomic<UInt32>(0x1000_0000)
         self.logger = logger
@@ -749,6 +779,9 @@ public final class LinuxContainer: Container, Sendable {
             pids: config.pidsLimit.map(LinuxPids.init(limit:)),
             blockIO: config.blockIO?.toOCI()
         )
+        if !config.unified.isEmpty {
+            spec.linux?.resources?.unified = config.unified
+        }
 
         var namespaces: [LinuxNamespace] = []
         if !config.hostCgroupNamespace {
@@ -1025,29 +1058,27 @@ public final class LinuxContainer: Container, Sendable {
     /// A more traditional default set of mounts that OCI runtimes typically employ.
     public static func defaultOCIMounts() -> [Mount] {
         let defaultOptions = ["nosuid", "noexec", "nodev"]
-        return [
+        let stockDev = Self.defaultMounts().first(where: Self.isDevtmpfsOnDev)
+        let mounts: [Mount?] = [
             .any(type: "proc", source: "proc", destination: "/proc"),
-            Self.ociDevMount,
+            stockDev.map { Self.ociDevMount(destination: $0.destination) },
             .any(type: "devpts", source: "devpts", destination: "/dev/pts", options: ["nosuid", "noexec", "newinstance", "gid=5", "mode=0620", "ptmxmode=0666"]),
             .any(type: "sysfs", source: "sysfs", destination: "/sys", options: defaultOptions),
             .any(type: "mqueue", source: "mqueue", destination: "/dev/mqueue", options: defaultOptions),
             .any(type: "tmpfs", source: "tmpfs", destination: "/dev/shm", options: defaultOptions + ["mode=1777", "size=65536k"]),
             .any(type: "cgroup2", source: "none", destination: "/sys/fs/cgroup", options: defaultOptions),
         ]
+        return mounts.compactMap { $0 }
     }
 
-    /// `/dev` as an OCI runtime expects to find it: a fresh tmpfs. Shared by
-    /// ``defaultOCIMounts()`` and ``mountsForRuntime()`` so the two can't drift.
-    private static let ociDevMount = Mount.any(
-        type: "tmpfs",
-        source: "tmpfs",
-        destination: "/dev",
-        options: ["nosuid", "mode=755", "size=65536k"]
-    )
-
-    /// Whether `mount` puts a devtmpfs on `/dev`.
+    /// The stock device mount is an absolute path with one component named dev.
     private static func isDevtmpfsOnDev(_ mount: Mount) -> Bool {
-        mount.type == "devtmpfs" && FilePath(mount.destination).lexicallyNormalized().string == "/dev"
+        let path = FilePath(mount.destination).lexicallyNormalized()
+        return mount.type == "devtmpfs" && path.isAbsolute && path.removingRoot() == FilePath("dev")
+    }
+
+    private static func ociDevMount(destination: String) -> Mount {
+        .any(type: "tmpfs", source: "tmpfs", destination: destination, options: ["nosuid", "mode=755", "size=65536k"])
     }
 
     /// The mounts to attach to the VM and hand to the runtime, with `/dev`
@@ -1090,7 +1121,7 @@ public final class LinuxContainer: Container, Sendable {
                 )
                 continue
             }
-            mounts[index] = Self.ociDevMount
+            mounts[index] = Self.ociDevMount(destination: FilePath(mounts[index].destination).lexicallyNormalized().string)
         }
         return mounts
     }
@@ -1711,9 +1742,9 @@ extension LinuxContainer {
 
     /// Request a live change to the workload memory available in the virtual machine.
     ///
-    /// `memoryInBytes` is workload-relative. The extra memory explicitly assigned to the VM
-    /// above its initial workload limit is retained. An oversubscribed workload
-    /// does not add overhead to its requested target.
+    /// `memoryInBytes` is workload-relative. The configured virtual-machine overhead is
+    /// added before forwarding the target to the VMM, matching the memory calculation
+    /// used when the virtual machine is created.
     ///
     /// - Parameter memoryInBytes: Target workload memory in bytes.
     /// - Throws: An error if the target overflows, the container has not been created,
@@ -2539,28 +2570,10 @@ extension LinuxContainer {
                         }
                         defer { close(srcFd) }
 
-                        var buf = [UInt8](repeating: 0, count: chunkSize)
-                        while true {
-                            let n = read(srcFd, &buf, buf.count)
-                            if n == 0 { break }
-                            guard n > 0 else {
-                                throw ContainerizationError(
-                                    .internalError,
-                                    message: "copyIn: read error: \(String(cString: strerror(errno)))"
-                                )
-                            }
-                            var written = 0
-                            while written < n {
-                                let w = Self.writeBuffer(buf, offset: written, to: conn.fileDescriptor, count: n - written)
-                                guard w > 0 else {
-                                    throw ContainerizationError(
-                                        .internalError,
-                                        message: "copyIn: vsock write error: \(String(cString: strerror(errno)))"
-                                    )
-                                }
-                                written += w
-                            }
-                        }
+                        try Self.transferFileBytes(
+                            from: srcFd, to: conn.fileDescriptor, chunkSize: chunkSize,
+                            operation: "copyIn", writingToVsock: true
+                        )
                     }
                     continuation.resume()
                 } catch {
@@ -2613,28 +2626,10 @@ extension LinuxContainer {
                         }
                         defer { close(destFd) }
 
-                        var buf = [UInt8](repeating: 0, count: chunkSize)
-                        while true {
-                            let n = read(conn.fileDescriptor, &buf, buf.count)
-                            if n == 0 { break }
-                            guard n > 0 else {
-                                throw ContainerizationError(
-                                    .internalError,
-                                    message: "copyOut: vsock read error: \(String(cString: strerror(errno)))"
-                                )
-                            }
-                            var written = 0
-                            while written < n {
-                                let w = Self.writeBuffer(buf, offset: written, to: destFd, count: n - written)
-                                guard w > 0 else {
-                                    throw ContainerizationError(
-                                        .internalError,
-                                        message: "copyOut: write error: \(String(cString: strerror(errno)))"
-                                    )
-                                }
-                                written += w
-                            }
-                        }
+                        try Self.transferFileBytes(
+                            from: conn.fileDescriptor, to: destFd, chunkSize: chunkSize,
+                            operation: "copyOut", writingToVsock: false
+                        )
                         self.applyCopyOutAttributes(metadata, to: destFd, preserveOwnership: preserveOwnership)
                     }
                     continuation.resume()
@@ -2666,6 +2661,38 @@ extension LinuxContainer {
                 } catch {
                     continuation.resume(throwing: error)
                 }
+            }
+        }
+    }
+
+    static func transferFileBytes(
+        from source: Int32,
+        to destination: Int32,
+        chunkSize: Int,
+        operation: String,
+        writingToVsock: Bool
+    ) throws {
+        try Self.validateCopyChunkSize(chunkSize)
+        let readContext = writingToVsock ? "read" : "vsock read"
+        let writeContext = writingToVsock ? "vsock write" : "write"
+        var buffer = [UInt8](repeating: 0, count: chunkSize)
+        while true {
+            let count = read(source, &buffer, buffer.count)
+            if count == 0 { return }
+            guard count > 0 else {
+                throw ContainerizationError(.internalError, message: "\(operation): \(readContext) error: \(String(cString: strerror(errno)))")
+            }
+            var written = 0
+            while written < count {
+                let offset = written
+                let size = count - offset
+                let result = buffer.withUnsafeBytes { bytes in
+                    write(destination, bytes.baseAddress?.advanced(by: offset), size)
+                }
+                guard result > 0 else {
+                    throw ContainerizationError(.internalError, message: "\(operation): \(writeContext) error: \(String(cString: strerror(errno)))")
+                }
+                written += result
             }
         }
     }
@@ -2727,12 +2754,6 @@ extension LinuxContainer {
                 }
                 written += writeCount
             }
-        }
-    }
-
-    private static func writeBuffer(_ buffer: [UInt8], offset: Int, to fd: Int32, count: Int) -> Int {
-        buffer.withUnsafeBytes { bytes in
-            write(fd, bytes.baseAddress!.advanced(by: offset), count)
         }
     }
 
@@ -2852,6 +2873,15 @@ extension LinuxContainer {
 }
 
 extension VirtualMachineInstance {
+    fileprivate func withCopyAgent<T>(operation: String, _ fn: @Sendable (Vminitd) async throws -> T) async throws -> T {
+        try await self.withAgent { agent in
+            guard let vminitd = agent as? Vminitd else {
+                throw ContainerizationError(.unsupported, message: "\(operation) requires Vminitd agent")
+            }
+            return try await fn(vminitd)
+        }
+    }
+
     /// Scoped access to an agent instance to ensure the resources are always freed (mostly close(2)'ing
     /// the vsock fd)
     func withAgent<T>(fn: @Sendable (VirtualMachineAgent) async throws -> T) async throws -> T {

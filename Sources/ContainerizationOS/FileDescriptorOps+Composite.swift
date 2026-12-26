@@ -60,7 +60,7 @@ extension FileDescriptorOps {
         permissions: FilePermissions? = nil,
         makeIntermediates: Bool = false,
         completion: (FileDescriptor) throws -> Void = { _ in
-            // Directory creation alone needs no caller operation on the descriptor.
+            // The default caller only needs the directory to exist.
         }
     ) throws {
         try validateRelativePath(relativePath)

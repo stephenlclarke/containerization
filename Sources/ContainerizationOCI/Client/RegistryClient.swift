@@ -196,7 +196,7 @@ public final class RegistryClient: ContentClient {
         var request = HTTPClientRequest(url: url)
         request.method = method
         request.headers.add(name: "User-Agent", value: clientID)
-        headers?.forEach { (k, v) in
+        for (k, v) in headers ?? [] {
             if k.lowercased() == "user-agent" {
                 request.headers.replaceOrAdd(name: k, value: v)
             } else {

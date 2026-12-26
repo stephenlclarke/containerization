@@ -809,7 +809,9 @@ extension EXT4 {
                 } else if group * UInt32(self.blocksPerGroup) < reservedDataBlocks {  // partially allocated group
                     for i in 0..<reservedDataBlocks - group * UInt32(self.blocksPerGroup) {
                         bitmap[Int(i / 8)] |= 1 << (i % 8)
-                        blocks += 1
+                        if i < groupBlockCount {
+                            blocks += 1
+                        }
                     }
                 }
                 let packedBitmapBlocksInGroup = markAllocatedRange(
@@ -839,8 +841,10 @@ extension EXT4 {
                     }
                     if usedGroupDescriptorBlocks + 1 <= reservedDescriptorBlocks {
                         for i in usedGroupDescriptorBlocks + 1...reservedDescriptorBlocks {
+                            if i < groupBlockCount {
+                                blocks -= UInt32((bitmap[Int(i / 8)] >> (i % 8)) & 1)
+                            }
                             bitmap[Int(i / 8)] &= ~(1 << (i % 8))
-                            blocks -= 1
                         }
                     }
                 }

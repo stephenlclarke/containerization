@@ -71,12 +71,10 @@ final class RuncExecProcess: ContainerProcess, Sendable {
 
     var pid: Int32? {
         self.state.withLock {
-            switch $0.state {
-            case .running(let pid):
+            if case .running(let pid) = $0.state {
                 return pid
-            default:
-                return nil
             }
+            return nil
         }
     }
 

@@ -66,6 +66,8 @@ let package = Package(
         .target(
             name: "Containerization",
             dependencies: [
+                "CArchive",
+                .product(name: "Crypto", package: "swift-crypto"),
                 .product(name: "Logging", package: "swift-log"),
                 .product(name: "SystemPackage", package: "swift-system"),
                 .product(name: "GRPCCore", package: "grpc-swift-2"),
@@ -109,22 +111,12 @@ let package = Package(
         ),
         .testTarget(
             name: "ContainerizationUnitTests",
-            dependencies: ["Containerization", "CloudHypervisor"],
+            dependencies: ["Containerization", "CloudHypervisor", .product(name: "Crypto", package: "swift-crypto")],
             path: "Tests/ContainerizationTests",
             resources: [
                 .copy("ImageTests/Resources/scratch.tar"),
                 .copy("ImageTests/Resources/scratch_no_annotations.tar"),
             ]
-        ),
-        .testTarget(
-            name: "VminitdCoreTests",
-            dependencies: [
-                "Cgroup",
-                "ContainerizationError",
-                .product(name: "GRPCCore", package: "grpc-swift-2"),
-                "VminitdCore",
-            ],
-            path: "Tests/VminitdCoreTests"
         ),
         .target(
             name: "ContainerizationEXT4",
@@ -174,7 +166,8 @@ let package = Package(
         .testTarget(
             name: "ContainerizationArchiveTests",
             dependencies: [
-                "ContainerizationArchive"
+                "ContainerizationArchive",
+                .product(name: "libzstd", package: "zstd"),
             ],
             resources: [
                 .copy("Resources/test.tar.zst")
@@ -226,6 +219,8 @@ let package = Package(
                 .product(name: "NIO", package: "swift-nio"),
                 .product(name: "NIOSSL", package: "swift-nio-ssl"),
                 .product(name: "X509", package: "swift-certificates"),
+                .product(name: "NIOCore", package: "swift-nio"),
+                .product(name: "NIOPosix", package: "swift-nio"),
                 .product(name: "NIOHTTP1", package: "swift-nio"),
                 .product(name: "Crypto", package: "swift-crypto"),
             ]
@@ -341,7 +336,8 @@ let package = Package(
                 .product(name: "SystemPackage", package: "swift-system"),
                 "LCShim",
             ],
-            path: "vminitd/Sources/Cgroup"
+            path: "vminitd/Sources/Cgroup",
+            swiftSettings: [.strictMemorySafety()]
         ),
         .target(
             name: "VminitdCore",
@@ -364,7 +360,22 @@ let package = Package(
                 "LCShim",
                 "Cgroup",
             ],
-            path: "vminitd/Sources/VminitdCore"
+            path: "vminitd/Sources/VminitdCore",
+            swiftSettings: [.strictMemorySafety()]
+        ),
+        .testTarget(
+            name: "VminitdCoreTests",
+            dependencies: [
+                "Cgroup",
+                "ContainerizationError",
+                "ContainerizationOCI",
+                "ContainerizationOS",
+                .product(name: "GRPCCore", package: "grpc-swift-2"),
+                "VminitdCore",
+                .product(name: "Logging", package: "swift-log"),
+                .product(name: "SystemPackage", package: "swift-system"),
+            ],
+            swiftSettings: [.strictMemorySafety()]
         ),
     ]
 )
@@ -377,7 +388,9 @@ package.targets.append(
             .product(name: "ArgumentParser", package: "swift-argument-parser"),
             .product(name: "NIOCore", package: "swift-nio"),
             .product(name: "NIOPosix", package: "swift-nio"),
+            .product(name: "GRPCCore", package: "grpc-swift-2"),
             "Containerization",
+            "ContainerizationArchive",
         ],
         path: "Sources/Integration"
     )

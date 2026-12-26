@@ -29,7 +29,7 @@ final class IOPair: Sendable {
     private struct IO {
         let from: IOCloser
         let to: IOCloser
-        let buffer: UnsafeMutableBufferPointer<UInt8>
+        var buffer: [UInt8]
         var closed = false
         var closing = false
         var readFinished = false
@@ -50,11 +50,7 @@ final class IOPair: Sendable {
 
             while true {
                 if self.bufferedBytes > 0 {
-                    let view = UnsafeMutableBufferPointer(
-                        start: self.buffer.baseAddress?.advanced(by: self.writeOffset),
-                        count: self.bufferedBytes
-                    )
-                    let result = writeTo.write(view)
+                    let result = writeTo.write(self.buffer[self.writeOffset..<self.writeOffset + self.bufferedBytes])
                     self.writeOffset += result.wrote
                     self.bufferedBytes -= result.wrote
                     switch result.action {
@@ -67,7 +63,9 @@ final class IOPair: Sendable {
                     case .again:
                         if self.closing {
                             var event = pollfd(fd: writeFd, events: 0, revents: 0)
-                            while poll(&event, 1, 0) == -1 && errno == EINTR {}
+                            while unsafe poll(&event, 1, 0) == -1 && errno == EINTR {
+                                // Retry interrupted polls. The descriptor state is still unknown.
+                            }
                             if event.revents & Int16(POLLHUP | POLLERR) != 0 {
                                 self.close(logger: logger)
                             }
@@ -82,7 +80,7 @@ final class IOPair: Sendable {
                     return
                 }
 
-                let result = readFrom.read(self.buffer)
+                let result = readFrom.read(&self.buffer)
                 self.bufferedBytes = result.read
                 self.writeOffset = 0
                 switch result.action {
@@ -135,7 +133,7 @@ final class IOPair: Sendable {
             } catch {
                 logger?.error("failed to close writer fd for IOPair: \(error)")
             }
-            self.buffer.deallocate()
+            self.buffer = []
             self.closed = true
         }
     }
@@ -146,7 +144,7 @@ final class IOPair: Sendable {
         reason: String,
         logger: Logger? = nil
     ) {
-        let buffer = UnsafeMutableBufferPointer<UInt8>.allocate(capacity: Int(getpagesize()))
+        let buffer = [UInt8](repeating: 0, count: Int(getpagesize()))
         self.io = Mutex(IO(from: readFrom, to: writeTo, buffer: buffer))
         self.reason = reason
         self.logger = logger
@@ -165,28 +163,36 @@ final class IOPair: Sendable {
                 guard writeFd >= 0 else { throw POSIXError.fromErrno() }
                 io.writeFd = writeFd
 
-                try ProcessSupervisor.default.registerFd(writeFd, mask: .output) { mask in
-                    self.io.withLock { io in
-                        if mask.isHangup && !ignoreHup {
-                            io.close(logger: self.logger)
-                            return
-                        }
-                        io.drain(logger: self.logger)
-                    }
-                }
+                try ProcessSupervisor.default.registerFd(writeFd, mask: .output, handler: self.writeEventHandler(ignoreHup: ignoreHup))
                 io.registeredFds.append(writeFd)
-                try ProcessSupervisor.default.registerFd(readFd, mask: .input) { mask in
-                    self.io.withLock { io in
-                        if mask.isHangup && !ignoreHup {
-                            io.closing = true
-                        }
-                        io.drain(logger: self.logger)
-                    }
-                }
+                try ProcessSupervisor.default.registerFd(readFd, mask: .input, handler: self.readEventHandler(ignoreHup: ignoreHup))
                 io.registeredFds.append(readFd)
             } catch {
                 io.close(logger: self.logger)
                 throw error
+            }
+        }
+    }
+
+    private func writeEventHandler(ignoreHup: Bool) -> @Sendable (Epoll.Mask) -> Void {
+        { mask in
+            self.io.withLock { io in
+                if mask.isHangup && !ignoreHup {
+                    io.close(logger: self.logger)
+                    return
+                }
+                io.drain(logger: self.logger)
+            }
+        }
+    }
+
+    private func readEventHandler(ignoreHup: Bool) -> @Sendable (Epoll.Mask) -> Void {
+        { mask in
+            self.io.withLock { io in
+                if mask.isHangup && !ignoreHup {
+                    io.closing = true
+                }
+                io.drain(logger: self.logger)
             }
         }
     }

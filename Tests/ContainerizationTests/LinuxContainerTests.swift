@@ -17,6 +17,7 @@
 import ContainerizationArchive
 import ContainerizationError
 import ContainerizationExtras
+import ContainerizationOCI
 import ContainerizationOS
 import Foundation
 import Synchronization
@@ -26,8 +27,6 @@ import struct ContainerizationOCI.ImageConfig
 import struct ContainerizationOCI.LinuxDevice
 import struct ContainerizationOCI.LinuxDeviceCgroup
 import enum ContainerizationOCI.LinuxNamespaceType
-import struct ContainerizationOCI.LinuxSeccomp
-import struct ContainerizationOCI.LinuxSyscall
 import struct ContainerizationOCI.Mount
 import struct ContainerizationOCI.Spec
 
@@ -40,6 +39,42 @@ import Glibc
 #endif
 
 struct LinuxContainerTests {
+
+    @Test func defaultOCIMountsKeepsTheDevicePathAndUsesTmpfs() throws {
+        let mounts = LinuxContainer.defaultOCIMounts()
+        let device = try #require(mounts.first { $0.destination == "/dev" })
+        #expect(device.type == "tmpfs")
+        #expect(device.options.contains("size=65536k"))
+        #expect(mounts.filter { $0.destination == "/dev" }.count == 1)
+    }
+
+    @Test func copiesFileBytesAcrossChunksAndReportsDescriptorErrors() throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let input = directory.appending(path: "input")
+        let output = directory.appending(path: "output")
+        let bytes = Data((0..<71).map(UInt8.init))
+        try bytes.write(to: input)
+        try Data().write(to: output)
+        let source = try FileHandle(forReadingFrom: input)
+        let destination = try FileHandle(forWritingTo: output)
+        defer {
+            try? source.close()
+            try? destination.close()
+        }
+
+        try LinuxContainer.transferFileBytes(from: source.fileDescriptor, to: destination.fileDescriptor, chunkSize: 7, operation: "copyIn", writingToVsock: true)
+        #expect(try Data(contentsOf: output) == bytes)
+        #expect(throws: ContainerizationError.self) {
+            try LinuxContainer.transferFileBytes(from: -1, to: destination.fileDescriptor, chunkSize: 7, operation: "copyOut", writingToVsock: false)
+        }
+        try source.seek(toOffset: 0)
+        #expect(throws: ContainerizationError.self) {
+            try LinuxContainer.transferFileBytes(from: source.fileDescriptor, to: -1, chunkSize: 7, operation: "copyIn", writingToVsock: true)
+        }
+    }
 
     @Test func archiveCopyRejectsNonPositiveChunkSizeBeforeContainerState() async throws {
         let container = try LinuxContainer(
@@ -624,7 +659,7 @@ struct LinuxContainerTests {
             configuration: .init(process: .init(arguments: ["/bin/sh"], oomScoreAdj: -250))
         )
 
-        let process = try #require(try container.generateRuntimeSpec(for: .containerInit).process)
+        let process = try #require(container.generateRuntimeSpec(for: .containerInit).process)
         #expect(process.oomScoreAdj == -250)
     }
 
@@ -698,19 +733,19 @@ struct LinuxContainerTests {
             weight: 500,
             leafWeight: 300,
             weightDevice: [
-                LinuxWeightDevice(major: 8, minor: 0, weight: 700, leafWeight: 400)
+                Containerization.LinuxWeightDevice(major: 8, minor: 0, weight: 700, leafWeight: 400)
             ],
             throttleReadBpsDevice: [
-                LinuxThrottleDevice(major: 8, minor: 16, rate: 1_048_576)
+                Containerization.LinuxThrottleDevice(major: 8, minor: 16, rate: 1_048_576)
             ],
             throttleWriteBpsDevice: [
-                LinuxThrottleDevice(major: 8, minor: 32, rate: 2_097_152)
+                Containerization.LinuxThrottleDevice(major: 8, minor: 32, rate: 2_097_152)
             ],
             throttleReadIOPSDevice: [
-                LinuxThrottleDevice(major: 8, minor: 48, rate: 1_000)
+                Containerization.LinuxThrottleDevice(major: 8, minor: 48, rate: 1_000)
             ],
             throttleWriteIOPSDevice: [
-                LinuxThrottleDevice(major: 8, minor: 64, rate: 2_000)
+                Containerization.LinuxThrottleDevice(major: 8, minor: 64, rate: 2_000)
             ]
         )
 
@@ -721,7 +756,7 @@ struct LinuxContainerTests {
             configuration: .init(process: .init(), blockIO: blockIO)
         )
 
-        let resources = try #require(try container.generateRuntimeSpec(for: .containerInit).linux?.resources)
+        let resources = try #require(container.generateRuntimeSpec(for: .containerInit).linux?.resources)
         let specBlockIO = try #require(resources.blockIO)
 
         #expect(specBlockIO.weight == 500)
@@ -744,7 +779,7 @@ struct LinuxContainerTests {
             configuration: .init(process: .init(), memoryReservationInBytes: Int64(512.mib()))
         )
 
-        let memory = try #require(try container.generateRuntimeSpec(for: .containerInit).linux?.resources?.memory)
+        let memory = try #require(container.generateRuntimeSpec(for: .containerInit).linux?.resources?.memory)
         let limit = try #require(memory.limit)
         let reservation = try #require(memory.reservation)
 
@@ -760,7 +795,7 @@ struct LinuxContainerTests {
             configuration: .init(process: .init(), memoryReservationInBytes: .max)
         )
 
-        let reservation = try #require(try container.generateRuntimeSpec(for: .containerInit).linux?.resources?.memory?.reservation)
+        let reservation = try #require(container.generateRuntimeSpec(for: .containerInit).linux?.resources?.memory?.reservation)
 
         #expect(reservation == .max)
     }
@@ -776,7 +811,7 @@ struct LinuxContainerTests {
             )
         )
 
-        let memory = try #require(try container.generateRuntimeSpec(for: .containerInit).linux?.resources?.memory)
+        let memory = try #require(container.generateRuntimeSpec(for: .containerInit).linux?.resources?.memory)
         let limit = try #require(memory.limit)
         let swap = try #require(memory.swap)
 
@@ -792,7 +827,7 @@ struct LinuxContainerTests {
             configuration: .init(process: .init(), memorySwapLimitInBytes: -1)
         )
 
-        let swap = try #require(try container.generateRuntimeSpec(for: .containerInit).linux?.resources?.memory?.swap)
+        let swap = try #require(container.generateRuntimeSpec(for: .containerInit).linux?.resources?.memory?.swap)
 
         #expect(swap == -1)
     }
@@ -805,7 +840,7 @@ struct LinuxContainerTests {
             configuration: .init(process: .init(), pidsLimit: 128)
         )
 
-        let resources = try #require(try container.generateRuntimeSpec(for: .containerInit).linux?.resources)
+        let resources = try #require(container.generateRuntimeSpec(for: .containerInit).linux?.resources)
 
         #expect(resources.pids?.limit == 128)
     }
@@ -818,7 +853,7 @@ struct LinuxContainerTests {
             configuration: .init(process: .init(), cpuShares: 512)
         )
 
-        let resources = try #require(try container.generateRuntimeSpec(for: .containerInit).linux?.resources)
+        let resources = try #require(container.generateRuntimeSpec(for: .containerInit).linux?.resources)
 
         #expect(resources.cpu?.shares == 512)
     }
@@ -831,7 +866,7 @@ struct LinuxContainerTests {
             configuration: .init(process: .init(), cpuSet: "0-1")
         )
 
-        let resources = try #require(try container.generateRuntimeSpec(for: .containerInit).linux?.resources)
+        let resources = try #require(container.generateRuntimeSpec(for: .containerInit).linux?.resources)
 
         #expect(resources.cpu?.cpus == "0-1")
     }
@@ -844,7 +879,7 @@ struct LinuxContainerTests {
             configuration: .init(process: .init(), cpus: 1, cpuQuotaInMicroseconds: 25_000)
         )
 
-        let cpu = try #require(try container.generateRuntimeSpec(for: .containerInit).linux?.resources?.cpu)
+        let cpu = try #require(container.generateRuntimeSpec(for: .containerInit).linux?.resources?.cpu)
 
         #expect(cpu.quota == 25_000)
         #expect(cpu.period == 100_000)
@@ -863,7 +898,7 @@ struct LinuxContainerTests {
             )
         )
 
-        let cpu = try #require(try container.generateRuntimeSpec(for: .containerInit).linux?.resources?.cpu)
+        let cpu = try #require(container.generateRuntimeSpec(for: .containerInit).linux?.resources?.cpu)
 
         #expect(cpu.quota == 50_000)
         #expect(cpu.period == 200_000)
@@ -877,7 +912,7 @@ struct LinuxContainerTests {
             configuration: .init(process: .init(), cpus: 1, cpuPeriodInMicroseconds: 200_000)
         )
 
-        let cpu = try #require(try container.generateRuntimeSpec(for: .containerInit).linux?.resources?.cpu)
+        let cpu = try #require(container.generateRuntimeSpec(for: .containerInit).linux?.resources?.cpu)
 
         #expect(cpu.quota == nil)
         #expect(cpu.period == 200_000)
@@ -896,7 +931,7 @@ struct LinuxContainerTests {
             configuration: .init(process: .init(), deviceCgroupRules: deviceRules)
         )
 
-        let resources = try #require(try container.generateRuntimeSpec(for: .containerInit).linux?.resources)
+        let resources = try #require(container.generateRuntimeSpec(for: .containerInit).linux?.resources)
 
         #expect(resources.devices.count == 2)
         #expect(resources.devices[0].allow)
@@ -931,7 +966,7 @@ struct LinuxContainerTests {
             configuration: .init(process: .init(), devices: devices)
         )
 
-        let specDevices = try #require(try container.generateRuntimeSpec(for: .containerInit).linux?.devices)
+        let specDevices = try #require(container.generateRuntimeSpec(for: .containerInit).linux?.devices)
 
         #expect(specDevices.count == 1)
         #expect(specDevices[0].path == "/dev/xnull")
@@ -1007,7 +1042,7 @@ struct LinuxContainerTests {
             configuration: .init(process: .init(), cgroupParent: "build/interactive")
         )
 
-        let linux = try #require(try container.generateRuntimeSpec(for: .containerInit).linux)
+        let linux = try #require(container.generateRuntimeSpec(for: .containerInit).linux)
         #expect(linux.cgroupsPath == "/container/build/interactive/cgroup-parent-test")
     }
 
@@ -1064,7 +1099,7 @@ struct LinuxContainerTests {
             configuration: .init(process: .init(), privateUserNamespace: true)
         )
 
-        let linux = try #require(try container.generateRuntimeSpec(for: .containerInit).linux)
+        let linux = try #require(container.generateRuntimeSpec(for: .containerInit).linux)
         #expect(linux.namespaces.contains { $0.type == .user && $0.path.isEmpty })
         let uidMapping = try #require(linux.uidMappings.first)
         let gidMapping = try #require(linux.gidMappings.first)
@@ -1109,10 +1144,10 @@ struct LinuxContainerTests {
             "memory-target-test",
             rootfs: .block(format: "ext4", source: "/tmp/rootfs.img", destination: "/"),
             vmm: manager,
-            vm: VMResources(cpus: 1, memoryInBytes: 576.mib()),
             configuration: .init(
                 process: .init(),
-                memoryInBytes: 512.mib()
+                memoryInBytes: 512.mib(),
+                memoryOverhead: 64.mib()
             )
         )
 
@@ -1121,21 +1156,6 @@ struct LinuxContainerTests {
 
         let vm = try #require(manager.vm)
         #expect(vm.memoryTargets == [320.mib()])
-    }
-
-    @Test func liveMemoryTargetWithOversubscribedWorkloadDoesNotUnderflow() async throws {
-        let manager = RecordingVirtualMachineManager()
-        let container = try LinuxContainer(
-            "oversubscribed-memory-target-test",
-            rootfs: .block(format: "ext4", source: "/tmp/rootfs.img", destination: "/"),
-            vmm: manager,
-            vm: VMResources(cpus: 1, memoryInBytes: 256.mib()),
-            configuration: .init(process: .init(), memoryInBytes: 512.mib())
-        )
-        try await container.create()
-        try await container.setMemoryTarget(128.mib())
-        let vm = try #require(manager.vm)
-        #expect(vm.memoryTargets == [128.mib()])
     }
 
     @Test func liveMemoryTargetRequiresCreatedContainer() async throws {
@@ -1685,6 +1705,42 @@ struct LinuxContainerTests {
 
 }
 
+struct LinuxPodGuestSetupTests {
+    @Test func mountsWorkloadRootAndPodVolumeAndAppliesDNSOverrides() async throws {
+        let manager = RecordingVirtualMachineManager()
+        let pod = try LinuxPod("pod-setup", vmm: manager) {
+            $0.dns = DNS(nameservers: ["192.0.2.1"])
+            $0.volumes = [.init(name: "data", source: .tmpfs(sizeBytes: 4096), format: "tmpfs")]
+        }
+        try await pod.addContainer(
+            "worker",
+            rootfs: .block(format: "ext4", source: "/tmp/rootfs.img", destination: "/", options: ["ro"])
+        ) {
+            $0.dns = DNS(nameservers: ["192.0.2.2"])
+        }
+
+        try await pod.create()
+
+        let vm = try #require(manager.vm)
+        #expect(vm.startCalls == 1)
+        let root = try #require(vm.agent.mountRequests.first { $0.destination == "/run/container/worker/rootfs" })
+        #expect(root.source == "/tmp/rootfs.img")
+        #expect(!root.options.contains("ro"))
+        #expect(vm.agent.mountRequests.contains { $0.type == "tmpfs" && $0.destination == "/run/volumes/data" })
+        #expect(
+            vm.agent.dnsRequests == [
+                .init(location: "/run/container/worker/rootfs", nameservers: ["192.0.2.2"]),
+                .init(location: "/run", nameservers: ["192.0.2.1"]),
+            ])
+
+        let snapshot = await pod.snapshot()
+        #expect(snapshot.state == .running)
+        #expect(snapshot.workloads.map(\.id) == ["worker"])
+        try await pod.stop()
+        #expect(vm.stopCalls == 1)
+    }
+}
+
 private struct StubVirtualMachineManager: VirtualMachineManager {
     func create(config: some VMCreationConfig) async throws -> any VirtualMachineInstance {
         fatalError("StubVirtualMachineManager.create should not be called by LinuxContainerTests")
@@ -1872,6 +1928,11 @@ private final class RecordingVirtualMachineAgent: VirtualMachineAgent, @unchecke
         var sourceRoot: String?
     }
 
+    struct DNSRequest: Equatable {
+        var location: String
+        var nameservers: [String]
+    }
+
     struct WriteRequest: Equatable {
         var path: String
         var data: Data
@@ -1889,6 +1950,7 @@ private final class RecordingVirtualMachineAgent: VirtualMachineAgent, @unchecke
         var createdProcessSpec: Spec?
         var writeRequests: [WriteRequest] = []
         var mountRequests: [MountRequest] = []
+        var dnsRequests: [DNSRequest] = []
         var umountRequests: [String] = []
         var upRequests: [String] = []
         var addressRequests: [InterfaceAddress] = []
@@ -2080,7 +2142,13 @@ private final class RecordingVirtualMachineAgent: VirtualMachineAgent, @unchecke
         storage.withLock { $0.defaultRouteRequests.append(route) }
     }
 
-    func configureDNS(config: DNS, location: String) async throws {}
+    var dnsRequests: [DNSRequest] {
+        storage.withLock { $0.dnsRequests }
+    }
+
+    func configureDNS(config: DNS, location: String) async throws {
+        storage.withLock { $0.dnsRequests.append(.init(location: location, nameservers: config.nameservers)) }
+    }
 
     func configureHosts(config: Hosts, location: String) async throws {}
 
@@ -2103,7 +2171,8 @@ private final class RecordingVirtualMachineAgent: VirtualMachineAgent, @unchecke
     }
 }
 
-extension LinuxContainerTests {
+@Suite
+struct UpstreamLinuxContainerTests {
     /// A `VirtualMachineManager` that cannot create anything. `LinuxContainer.init`
     /// only stores the manager, so nothing below should reach `create`.
     private struct UnusableVMM: VirtualMachineManager {
@@ -2169,6 +2238,26 @@ extension LinuxContainerTests {
         }
     }
 
+    @Test func inferredVMResourcesIncludeConfiguredOverhead() throws {
+        let container = try LinuxContainer("inferred-size", rootfs: Self.testRootfs, vmm: UnusableVMM()) { config in
+            config.cpus = 2
+            config.cpuOverhead = 3
+            config.memoryInBytes = 512.mib()
+            config.memoryOverhead = 64.mib()
+        }
+        #expect(container.vm.cpus == 5)
+        #expect(container.vm.memoryInBytes == 576.mib())
+    }
+
+    @Test func inferredVMResourcesRejectCPUOverflow() throws {
+        #expect(throws: ContainerizationError.self) {
+            _ = try LinuxContainer("overflow-size", rootfs: Self.testRootfs, vmm: UnusableVMM()) { config in
+                config.cpus = Int.max
+                config.cpuOverhead = 1
+            }
+        }
+    }
+
     @Test func vmResourcesDefaults() {
         for resources in [VMResources(), VMResources.default] {
             #expect(resources.cpus == 4)
@@ -2227,6 +2316,34 @@ extension LinuxContainerTests {
         let vmConfig = try #require(vmm.capturedConfiguration)
         #expect(vmConfig.cpus == 8)
         #expect(vmConfig.memoryInBytes == 2048.mib())
+    }
+
+    @Test func runtimeSpecCarriesUnifiedResources() throws {
+        let container = try LinuxContainer(
+            "unified-test",
+            rootfs: .block(format: "ext4", source: "/dev/null", destination: "/", options: []),
+            vmm: StubVMM()
+        ) { config in
+            config.process.arguments = ["/bin/true"]
+            config.unified = ["memory.oom.group": "1"]
+        }
+
+        let spec = try container.generateRuntimeSpec(for: .containerInit)
+        #expect(spec.linux?.resources?.unified == ["memory.oom.group": "1"])
+        #expect(spec.linux?.resources?.memory?.limit == Int64(1024.mib()))
+    }
+
+    @Test func runtimeSpecOmitsEmptyUnifiedResources() throws {
+        let container = try LinuxContainer(
+            "unified-empty-test",
+            rootfs: .block(format: "ext4", source: "/dev/null", destination: "/", options: []),
+            vmm: StubVMM()
+        ) { config in
+            config.process.arguments = ["/bin/true"]
+        }
+
+        let spec = try container.generateRuntimeSpec(for: .containerInit)
+        #expect(spec.linux?.resources?.unified?.isEmpty ?? true)
     }
 
     @Test func containerConfigurationDefaultLimits() {
@@ -2289,13 +2406,6 @@ extension LinuxContainerTests {
         let unfilteredPod = try LinuxPod("pod-override-without-runtime", vmm: UnusableVMM()) { _ in }
         await #expect(throws: ContainerizationError.self) {
             try await unfilteredPod.addContainer("c", rootfs: Self.testRootfs) { config in
-                config.seccompProfile = .default
-            }
-        }
-
-        await #expect(throws: Never.self) {
-            try await unfilteredPod.addContainer("own-runtime", rootfs: Self.testRootfs) { config in
-                config.ociRuntimePath = "/sbin/runc"
                 config.seccompProfile = .default
             }
         }

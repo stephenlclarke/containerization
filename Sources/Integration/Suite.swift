@@ -175,7 +175,10 @@ struct SkipTest: Swift.Error, CustomStringConvertible {
 @main
 struct IntegrationSuite: AsyncParsableCommand {
     static let appRoot: URL = {
-        FileManager.default.urls(
+        if let path = ProcessInfo.processInfo.environment["CONTAINERIZATION_INTEGRATION_APP_ROOT"] {
+            return URL(filePath: path, directoryHint: .isDirectory)
+        }
+        return FileManager.default.urls(
             for: .applicationSupportDirectory,
             in: .userDomainMask
         ).first!
@@ -194,7 +197,13 @@ struct IntegrationSuite: AsyncParsableCommand {
     }()
 
     static let _testDir: URL = {
-        FileManager.default.uniqueTemporaryDirectory(create: true)
+        let fm = FileManager.default
+        if let path = ProcessInfo.processInfo.environment["CONTAINERIZATION_INTEGRATION_TEMP_ROOT"] {
+            let workspace = URL(filePath: path, directoryHint: .isDirectory).appending(path: UUID().uuidString)
+            try? fm.createDirectory(at: workspace, withIntermediateDirectories: true)
+            return workspace
+        }
+        return fm.uniqueTemporaryDirectory(create: true)
     }()
 
     static var testDir: URL {
@@ -218,6 +227,9 @@ struct IntegrationSuite: AsyncParsableCommand {
 
     @Option(name: .shortAndLong, help: "Path to a kernel binary")
     var kernel: String = Self.defaultKernelPath
+
+    @Option(name: .long, help: "Path to a prebuilt ext4 guest filesystem")
+    var initfs: String?
 
     #if arch(arm64)
     private static let kernelCandidates = ["./bin/vmlinux-arm64"]
@@ -261,8 +273,11 @@ struct IntegrationSuite: AsyncParsableCommand {
         let reference = "ghcr.io/linuxcontainers/alpine:3.20"
         let store = Self.imageStore
 
-        let initImage = try await store.getInitImage(reference: Self.initImage)
-        let initfs = try await {
+        let initfs: Containerization.Mount = try await {
+            if let initfs = self.initfs {
+                return .block(format: "ext4", source: URL(filePath: initfs).absolutePath(), destination: "/", options: ["ro"])
+            }
+            let initImage = try await store.getInitImage(reference: Self.initImage)
             let p = Self.binPath(name: "init.block")
             do {
                 return try await initImage.initBlock(at: p, for: .linuxArm)
@@ -454,6 +469,7 @@ struct IntegrationSuite: AsyncParsableCommand {
                 Test("container interface custom MTU", requiresExclusiveExecution: true, testInterfaceMTU),
                 Test("container networking disabled", requiresExclusiveExecution: true, testNetworkingDisabled),
                 Test("container networking enabled", requiresExclusiveExecution: true, testNetworkingEnabled),
+                Test("container network interface statistics", requiresExclusiveExecution: true, testContainerNetworkInterfaceStatistics),
                 Test("container networking enabled ipv6", requiresExclusiveExecution: true, testNetworkingEnabledIPv6),
                 Test("container IPv6 address", requiresExclusiveExecution: true, testIPv6AddressAdd),
                 Test("container IPv6 default route", requiresExclusiveExecution: true, testIPv6DefaultRoute),
@@ -503,6 +519,7 @@ struct IntegrationSuite: AsyncParsableCommand {
 
             // Statistics / cgroups / memory
             Test("container statistics", testContainerStatistics),
+            Test("container network protocol statistics", testContainerNetworkProtocolStatistics),
             Test("container cgroup limits", testCgroupLimits),
             Test("container cgroup unlimited CPU quota", testUnlimitedCgroupCPUQuota),
             Test("container cgroup CPU share weight", testCgroupCPUShareWeight),
@@ -544,6 +561,7 @@ struct IntegrationSuite: AsyncParsableCommand {
             Test("container copy out missing source does not block lifecycle", testCopyOutMissingSourceDoesNotBlockLifecycle),
             Test("container copy in does not escape rootfs via symlink", testCopyInDoesNotEscapeRootfsViaSymlink),
             Test("container copy out does not escape rootfs via symlink", testCopyOutDoesNotEscapeRootfsViaSymlink),
+            Test("container copy archive round trip", testCopyArchiveRoundTrip),
             Test("container copy large file", testCopyLargeFile),
             Test("container copy in directory", testCopyInDirectory),
             Test("container copy out directory", testCopyOutDirectory),
@@ -659,6 +677,16 @@ struct IntegrationSuite: AsyncParsableCommand {
             Test("container mount sort by depth", testMountsSortedByDepth),
             Test("pod single file mount", testPodSingleFileMount),
 
+            // Root-of-VM processes
+            Test("pod root process capabilities", testPodRootProcessCapabilities),
+            Test("pod root process namespaces", testPodRootProcessNamespaces),
+            Test("pod root process DNS", testPodRootProcessDNS),
+            Test("pod root process cgroup", testPodRootProcessCgroup),
+            Test("pod root process rejects invalid", testPodRootProcessRejectsInvalid),
+            Test("pod virtiofs volume read-only", testPodVirtiofsVolumeReadOnly),
+            Test("pod virtiofs volume writable", testPodVirtiofsVolumeWritable),
+            Test("pod virtiofs volume exec", testPodVirtiofsVolumeExec),
+
             // runc-backed runtime (skipped unless `make fetch-runc` was run)
             Test("runc process true", testRuncProcessTrue),
             Test("runc process false", testRuncProcessFalse),
@@ -690,6 +718,7 @@ struct IntegrationSuite: AsyncParsableCommand {
                 // ContainerManager-based tests (ContainerManager is macOS-only)
                 Test("container stop idempotency", testContainerStopIdempotency),
                 Test("container manager", testContainerManagerCreate),
+                Test("container manager snapshot", testContainerManagerCreateFromSnapshot),
                 Test("container reuse", testContainerReuse),
                 Test("container /dev/console", testContainerDevConsole),
                 Test("container virtio graphics capability classification", testVirtioGPUCapabilityClassification),
@@ -721,6 +750,8 @@ struct IntegrationSuite: AsyncParsableCommand {
                 Test("container NBD raw block", testContainerNBDRawBlock),
                 Test("container NBD volume identity", testContainerNBDVolumeIdentity),
                 Test("pod shared NBD volume", testPodSharedNBDVolume),
+                Test("pod NBD volume subpath", testPodNBDVolumeSubpath),
+                Test("pod volume file subpath", testPodVolumeFileSubpath),
                 Test("pod multiple NBD volumes", testPodMultipleNBDVolumes),
                 Test("pod unreferenced NBD volume", testPodUnreferencedVolume),
                 Test("pod NBD volume persistence", testPodNBDVolumePersistence),
@@ -729,6 +760,7 @@ struct IntegrationSuite: AsyncParsableCommand {
                 Test("pod filesystem operation", testPodFilesystemOperation),
                 Test("pod shared disk image volume", testPodSharedDiskImageVolume),
                 Test("pod shared tmpfs volume", testPodSharedTmpfsVolume),
+                Test("pod attach volume duplicate name", testPodAttachVolumeDuplicateName),
 
                 // cctl --block CLI wiring (spawns bin/cctl; skips if unbuilt).
                 // Keep every VM-backed case out of the concurrent lane so an
@@ -785,7 +817,8 @@ struct IntegrationSuite: AsyncParsableCommand {
         // Directory-rootfs hotplug remains CH-only. Block-rootfs hotplug is
         // cross-platform through VZ's unified-share/loop attachment path.
         let linuxOnlyTests: [Test] = [
-            Test("pod hotplug virtiofs rootfs", testPodHotplugVirtiofsRootfs)
+            Test("pod hotplug virtiofs rootfs", testPodHotplugVirtiofsRootfs),
+            Test("pod attach tmpfs volume", testPodAttachTmpfsVolume),
         ]
         let tests: [Test] = crossPlatformTests + linuxOnlyTests
         #endif
