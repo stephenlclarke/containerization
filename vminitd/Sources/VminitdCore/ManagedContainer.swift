@@ -26,6 +26,8 @@ import Logging
 import SystemPackage
 
 public actor ManagedContainer {
+    private static let defaultProcSysRoot = Cgroup2Manager.defaultProcRoot.appending(path: "sys")
+
     public let id: String
     let initProcess: any ContainerProcess
 
@@ -71,14 +73,7 @@ public actor ManagedContainer {
             cgroupsPath = "/container/\(id)"
         }
 
-        // When no network namespace is declared, the OCI runtime uses the VM network.
-        // Private or joined namespaces must receive their sysctls through the runtime.
-        let networkKeys = Self.vmNetworkSysctls(spec: spec, ociRuntimePath: ociRuntimePath)
-        if !networkKeys.isEmpty {
-            try Self.applyNetworkSysctls(networkKeys, log: log)
-            let remainingSysctls = spec.linux?.sysctl?.filter { !networkKeys.keys.contains($0.key) }
-            spec.linux?.sysctl = remainingSysctls
-        }
+        try Self.prepareSysctlsForRuntime(spec: &spec, ociRuntimePath: ociRuntimePath, log: log)
 
         // Subpath mounts point at staging binds from here on; delete() removes them.
         try MountVolumeSubpaths.stage(id: id, spec: &spec, log: log)
@@ -154,6 +149,21 @@ public actor ManagedContainer {
 }
 
 extension ManagedContainer {
+    /// Move only network sysctls out of a runc spec after their VM writes succeed.
+    static func prepareSysctlsForRuntime(
+        spec: inout ContainerizationOCI.Spec,
+        ociRuntimePath: String?,
+        procSysRoot: URL = ManagedContainer.defaultProcSysRoot,
+        log: Logger
+    ) throws {
+        let networkKeys = vmNetworkSysctls(spec: spec, ociRuntimePath: ociRuntimePath)
+        guard !networkKeys.isEmpty else { return }
+
+        try Self.applyNetworkSysctls(networkKeys, root: FilePath(procSysRoot.path), log: log)
+        let remaining = spec.linux?.sysctl?.filter { !networkKeys.keys.contains($0.key) }
+        spec.linux?.sysctl = remaining
+    }
+
     // removeCgroupWithRetry will remove a cgroup path handling EAGAIN and EBUSY errors and
     // retrying the remove after an exponential timeout
     private func removeCgroupWithRetry() async throws {
