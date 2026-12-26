@@ -23,6 +23,19 @@ import Testing
 @testable import Containerization
 
 struct LinuxPodConfigurationTests {
+    @Test func createRejectsDuplicateVolumeNamesBeforeStartingVM() async throws {
+        let pod = try LinuxPod("duplicate-volumes", vmm: SnapshotVirtualMachineManager()) {
+            let volume = LinuxPod.PodVolume(name: "shared", source: .tmpfs(), format: "tmpfs")
+            $0.volumes = [volume, volume]
+        }
+
+        await #expect(throws: ContainerizationError.self) {
+            try await pod.create()
+        }
+        let snapshot = await pod.snapshot()
+        #expect(snapshot.state == .absent)
+    }
+
     @Test func rootFilesystemStartPolicyIsExclusiveUnlessExplicitlyPrivate() {
         var configuration = LinuxPod.ContainerConfiguration()
         #expect(configuration.rootFilesystemSharing == .potentiallyShared)

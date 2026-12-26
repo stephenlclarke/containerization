@@ -170,6 +170,33 @@ extension LinuxProcess {
         case processCreated
     }
 
+    private static func dialStdio(listener: VsockListener, index: Int, name: String, timeout: UInt32) async throws -> (Int, FileHandle?) {
+        let first: FileHandle?
+        // Timed per stream rather than around the whole group so
+        // the error can name the stream the guest never dialed.
+        do {
+            first = try await Timeout.run(seconds: timeout) {
+                await listener.first(where: { _ in true })
+            }
+        } catch {
+            try? listener.finish()
+            // A cancelled sibling — or a cancelled caller — lands
+            // here too. That error isn't ours to relabel, and the
+            // group reports whichever failure came first anyway.
+            if Task.isCancelled {
+                throw error
+            }
+            throw ContainerizationError(
+                .timeout,
+                message: "guest did not dial back for \(name) (vsock port \(listener.port)) "
+                    + "within \(timeout)s",
+                cause: error
+            )
+        }
+        try listener.finish()
+        return (index, first)
+    }
+
     func setupIO(listeners: [VsockListener?]) async throws -> [FileHandle?] {
         let timeout = self.stdioTimeout
         let names = ["stdin", "stdout", "stderr"]
@@ -181,30 +208,7 @@ extension LinuxProcess {
                 let name = names[index]
 
                 group.addTask {
-                    let first: FileHandle?
-                    // Timed per stream rather than around the whole group so
-                    // the error can name the stream the guest never dialed.
-                    do {
-                        first = try await Timeout.run(seconds: timeout) {
-                            await listener.first(where: { _ in true })
-                        }
-                    } catch {
-                        try? listener.finish()
-                        // A cancelled sibling — or a cancelled caller — lands
-                        // here too. That error isn't ours to relabel, and the
-                        // group reports whichever failure came first anyway.
-                        if Task.isCancelled {
-                            throw error
-                        }
-                        throw ContainerizationError(
-                            .timeout,
-                            message: "guest did not dial back for \(name) (vsock port \(listener.port)) "
-                                + "within \(timeout)s",
-                            cause: error
-                        )
-                    }
-                    try listener.finish()
-                    return (index, first)
+                    try await Self.dialStdio(listener: listener, index: index, name: name, timeout: timeout)
                 }
             }
 

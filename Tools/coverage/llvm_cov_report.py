@@ -19,6 +19,7 @@
 
 import argparse
 import os
+import platform
 import subprocess
 import sys
 from pathlib import Path
@@ -40,7 +41,7 @@ def discover_test_executables(build_bin_dir: Path) -> list[Path]:
     executables: list[Path] = []
     for bundle in bundles:
         name = bundle.name.removesuffix(".xctest")
-        candidates = (bundle / "Contents" / "MacOS" / name, bundle / name)
+        candidates = (bundle,) if bundle.is_file() else (bundle / "Contents" / "MacOS" / name, bundle / name)
         matches = [candidate for candidate in candidates if candidate.exists()]
         if len(matches) != 1:
             raise ValueError(f"expected one executable for {bundle}, found {len(matches)}")
@@ -56,7 +57,7 @@ def llvm_cov_command(
     compilation_dir: Path,
     profile: Path,
     executables: Sequence[Path],
-    xcrun: str = "xcrun",
+    tool: Sequence[str] = ("xcrun", "llvm-cov"),
 ) -> list[str]:
     """Build an llvm-cov command that merges every supplied test executable."""
     if mode not in ("show", "lcov"):
@@ -66,7 +67,7 @@ def llvm_cov_command(
     if not executables:
         raise ValueError("at least one test executable is required")
 
-    command = [xcrun, "llvm-cov", "export" if mode == "lcov" else "show"]
+    command = [*tool, "export" if mode == "lcov" else "show"]
     if mode == "lcov":
         command.append("--format=lcov")
     command.extend(
@@ -112,7 +113,8 @@ def main(arguments: Sequence[str] | None = None) -> int:
     args = parse_args(sys.argv[1:] if arguments is None else arguments)
     try:
         executables = discover_test_executables(args.build_bin_dir.resolve())
-        command = llvm_cov_command(args.mode, args.compilation_dir.resolve(), args.profile.resolve(), executables)
+        tool = ("xcrun", "llvm-cov") if platform.system() == "Darwin" else ("llvm-cov",)
+        command = llvm_cov_command(args.mode, args.compilation_dir.resolve(), args.profile.resolve(), executables, tool)
         write_report(command, args.output.resolve())
     except (OSError, subprocess.CalledProcessError, ValueError) as error:
         print(f"coverage report failed: {error}", file=sys.stderr)

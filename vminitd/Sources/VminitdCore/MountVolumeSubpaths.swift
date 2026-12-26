@@ -132,12 +132,13 @@ enum MountVolumeSubpaths {
         root: URL = defaultRoot,
         log: Logger
     ) {
-        let dir = root.appending(path: id).path
+        let stagingDirectory = root.appending(path: id)
+        let dir = stagingDirectory.path
         guard let names = try? FileManager.default.contentsOfDirectory(atPath: dir) else {
             return
         }
         for name in names {
-            let path = dir + "/" + name
+            let path = stagingDirectory.appending(path: name).path
             // A path that is not a mount point is not an error.
             _ = unsafe umount2(path, Int32(MNT_DETACH))
             var st = stat()

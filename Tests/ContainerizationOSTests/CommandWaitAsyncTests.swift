@@ -36,13 +36,19 @@ final class CommandWaitAsyncTests {
     @Test(.enabled(if: hostedStressTestsEnabled))
     func poolStaysResponsiveWithManyWaiters() async throws {
         let childCount = max(50, 4 * ProcessInfo.processInfo.processorCount)
-        let input = Pipe()
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let release = directory.appendingPathComponent("release")
         var commands: [Command] = []
         var launchError: (any Error)?
         do {
             for _ in 0..<childCount {
-                var command = Command("/bin/cat")
-                command.stdin = input.fileHandleForReading
+                let command = Command("/bin/sh", arguments: [
+                    "-c",
+                    #"i=0; while [ "$i" -lt 30 ]; do [ -f "$1" ] && exit 0; sleep 1; i=$((i+1)); done; exit 124"#,
+                    "wait-fixture", release.path,
+                ])
                 try command.start()
                 commands.append(command)
             }
@@ -58,13 +64,17 @@ final class CommandWaitAsyncTests {
                 return try await command.waitAsync()
             }
         }
-        // An independent worker can unblock and reap the children even when
-        // a regression prevents the cooperative pool from admitting all waiters.
-        let admitted = await withCheckedContinuation { continuation in
-            DispatchQueue.global().async {
-                let success = entered.wait(timeout: .now() + 60) == .success
-                input.fileHandleForWriting.closeFile()
-                continuation.resume(returning: success)
+        // Release children from an independent thread. They also exit on their
+        // own if the runner stalls before the release marker can be written.
+        let admitted: Bool = try await withCheckedThrowingContinuation { continuation in
+            Thread.detachNewThread {
+                let success = entered.wait(timeout: .now() + 15) == .success
+                do {
+                    try Data().write(to: release)
+                    continuation.resume(returning: success)
+                } catch {
+                    continuation.resume(throwing: error)
+                }
             }
         }
         for wait in waits {

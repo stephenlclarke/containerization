@@ -14,6 +14,7 @@
 // limitations under the License.
 //===----------------------------------------------------------------------===//
 
+import Foundation
 import Testing
 
 @testable import ContainerizationOS
@@ -37,6 +38,21 @@ struct ProcNetSnmpTests {
         IpExt: InNoRoutes InOctets OutOctets
         IpExt: 0 123456 654321
         """
+
+    @Test func readsCountersFromTheSelectedProcessDirectory() throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let network = root.appending(path: "42").appending(path: "net")
+        try FileManager.default.createDirectory(at: network, withIntermediateDirectories: true)
+        try Self.snmp.write(to: network.appending(path: "snmp"), atomically: true, encoding: .utf8)
+
+        let counters = try ProcNetSnmp.read(pid: 42, procRoot: root)
+        #expect(counters.tcp.receivedPackets == 600)
+        #expect(counters.ip6 == nil)
+        #expect(throws: (any Error).self) {
+            try ProcNetSnmp.read(pid: nil, procRoot: root)
+        }
+    }
 
     @Test func parsesSnmpAndNetstat() {
         let s = ProcNetSnmp(snmp: Self.snmp, netstat: Self.netstat)

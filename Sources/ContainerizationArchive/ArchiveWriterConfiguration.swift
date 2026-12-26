@@ -115,6 +115,8 @@ public enum Options {
 
 /// An enumeration of the supported archive formats.
 public enum Format: String, Sendable {
+    /// A single byte stream, without interpreting archive members.
+    case raw
     /// POSIX-standard `ustar` archives
     case ustar
     case gnutar
@@ -143,6 +145,7 @@ public enum Format: String, Sendable {
 
     internal var code: CInt {
         switch self {
+        case .raw: return ARCHIVE_FORMAT_RAW
         case .ustar: return ARCHIVE_FORMAT_TAR_USTAR
         case .pax: return ARCHIVE_FORMAT_TAR_PAX_INTERCHANGE
         case .paxRestricted: return ARCHIVE_FORMAT_TAR_PAX_RESTRICTED
