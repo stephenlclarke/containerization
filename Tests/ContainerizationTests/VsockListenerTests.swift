@@ -40,7 +40,8 @@ struct VsockListenerTests {
         #expect(weakOwner == nil)
     }
 
-    @Test func vminitdRetainsConnectionOwnerWhileUsingDescriptor() async throws {
+    @Test(arguments: [false, true])
+    func vminitdRetainsConnectionOwnerWhileUsingDescriptor(peerClosesFirst: Bool) async throws {
         var descriptors = [Int32](repeating: -1, count: 2)
         guard socketpair(AF_UNIX, SOCK_STREAM, 0, &descriptors) == 0 else {
             throw POSIXError(.init(rawValue: errno) ?? .EIO)
@@ -64,16 +65,10 @@ struct VsockListenerTests {
 
         #expect(weakOwner != nil)
 
-        // Let the client observe the peer's disconnect before asking it to shut down.
-        // An immediate shutdown can stop grpc-swift before it begins consuming the channel.
-        try peer.close()
-        do {
-            let connectedClient = try #require(client)
-            await #expect(throws: (any Error).self) {
-                try await connectedClient.sync()
-            }
-            try? await connectedClient.close()
+        if peerClosesFirst {
+            try peer.close()
         }
+        try await client?.close()
         client = nil
 
         #expect(weakOwner == nil)

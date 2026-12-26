@@ -230,6 +230,13 @@ public enum FileDescriptorOps {
         }
     }
 
+    /// Applies explicit directory permissions after creation, independently of the umask.
+    static func setCreatedDirectoryPermissions(_ fd: FileDescriptor, _ permissions: FilePermissions) throws {
+        guard fchmod(fd.rawValue, permissions.rawValue) == 0 else {
+            throw Error.systemError("directory permission update during file descriptor mkdir", errno)
+        }
+    }
+
     /// Removes the non-directory entry `name` from the directory `fd`. A symlink is
     /// removed, not followed. This never removes a directory: use
     /// ``unlinkRecursive(_:filename:)`` for that.
@@ -406,19 +413,6 @@ public enum FileDescriptorOps {
             }
             capacity *= 2
         }
-    }
-
-    /// Opens an existing directory relative to `fd` without following symbolic links.
-    ///
-    /// Each path component must already exist and be a directory. Unlike ``mkdir``,
-    /// this operation never creates or replaces filesystem entries.
-    public static func withOpenDirectory(
-        _ fd: FileDescriptor,
-        _ relativePath: FilePath,
-        completion: (FileDescriptor) throws -> Void
-    ) throws {
-        try validateRelativePath(relativePath)
-        try withOpenDirectory(fd, Array(relativePath.components)[...], completion: completion)
     }
 
     /// Recursively removes a direct child of the directory at `fd`.

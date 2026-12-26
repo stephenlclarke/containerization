@@ -92,6 +92,38 @@ extension FileDescriptorOps {
         try completion(current)
     }
 
+    /// Opens an existing directory without creating or replacing any component.
+    /// The callback borrows a close-on-exec descriptor for the selected directory.
+    public static func withOpenDirectory(
+        _ fd: FileDescriptor,
+        _ relativePath: FilePath,
+        completion: (FileDescriptor) throws -> Void
+    ) throws {
+        try validateRelativePath(relativePath)
+        let components = Array(relativePath.components)
+        var current = fd
+        var ownsCurrent = false
+        defer {
+            if ownsCurrent {
+                try? current.close()
+            }
+        }
+        for component in components {
+            let next: FileDescriptor
+            do {
+                next = try openDirectory(current, component)
+            } catch Error.notFound, Error.conflict {
+                throw Error.invalidPathComponent
+            }
+            if ownsCurrent {
+                try? current.close()
+            }
+            current = next
+            ownsCurrent = true
+        }
+        try completion(current)
+    }
+
     /// What to do when a symlink is found while resolving a path.
     public enum SymlinkPolicy: Sendable, Equatable {
         /// Refuse any symlink in the path, including the last component. This is the safe choice
@@ -258,6 +290,15 @@ extension FileDescriptorOps {
         }
 
         try makeDirectory(parent, name, permissions: permissions)
-        return try openDirectory(parent, name)
+        let directory = try openDirectory(parent, name)
+        do {
+            if let permissions {
+                try setCreatedDirectoryPermissions(directory, permissions)
+            }
+            return directory
+        } catch {
+            try? directory.close()
+            throw error
+        }
     }
 }

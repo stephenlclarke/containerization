@@ -475,7 +475,10 @@ struct Ext4FormatEmptyRangeTests {
         #expect(ext4.superBlock.blocksCountLow == 40_960)
 
         let partialGroup = try ext4.getGroupDescriptor(1)
-        #expect(partialGroup.freeBlocksCountLow == 8_192)  // Metadata is packed into the first group.
+        let partialGroupBlocks = ext4.superBlock.blocksCountLow - ext4.superBlock.blocksPerGroup
+        // Packed metadata belongs to group zero; the partial group is entirely free.
+        #expect(UInt32(partialGroup.freeBlocksCountLow) == partialGroupBlocks)
+        try verifyAllocationAccounting(ext4: ext4, file: file, filesystemBlocks: UInt64(ext4.superBlock.blocksCountLow))
     }
 
     @Test func tinyLastBlockGroupUsesPackedMetadata() throws {
@@ -491,8 +494,8 @@ struct Ext4FormatEmptyRangeTests {
         let filesystemBlocks = UInt64(ext4.superBlock.blocksCountLow)
         let inodeTableBlocks =
             UInt64(ext4.superBlock.inodesPerGroup) * UInt64(EXT4.InodeSize) / ext4.blockSize
-        // Apple now packs this group's metadata into the first group.
-        // The last group can contain only the one requested data block.
+        // Extra-group metadata is packed into earlier blocks, so the final one-block
+        // group does not need to grow to accommodate its own inode table.
         let expectedBlocks = UInt64(ext4.superBlock.blocksPerGroup) + 1
 
         let file = try FileHandle(forReadingFrom: fsPath.url)
@@ -504,5 +507,49 @@ struct Ext4FormatEmptyRangeTests {
         #expect(UInt64(partialGroup.inodeTableLow) + inodeTableBlocks <= filesystemBlocks)
         #expect(UInt64(partialGroup.blockBitmapLow) < filesystemBlocks)
         #expect(UInt64(partialGroup.inodeBitmapLow) < filesystemBlocks)
+        #expect(partialGroup.freeBlocksCountLow == 1)
+        try verifyAllocationAccounting(ext4: ext4, file: file, filesystemBlocks: filesystemBlocks)
+    }
+
+    private func verifyAllocationAccounting(ext4: EXT4.EXT4Reader, file: FileHandle, filesystemBlocks: UInt64) throws {
+        let blocksPerGroup = UInt64(ext4.superBlock.blocksPerGroup)
+        let inodeTableBlocks = UInt64(ext4.superBlock.inodesPerGroup) * UInt64(EXT4.InodeSize) / ext4.blockSize
+        let groupCount = (filesystemBlocks + blocksPerGroup - 1) / blocksPerGroup
+        var totalFreeBlocks: UInt64 = 0
+        var allocatedMetadata: [UInt64] = []
+        for group in 0..<groupCount {
+            let descriptor = try ext4.getGroupDescriptor(UInt32(group))
+            let blockBitmap = UInt64(descriptor.blockBitmapLow)
+            let inodeBitmap = UInt64(descriptor.inodeBitmapLow)
+            let inodeTable = UInt64(descriptor.inodeTableLow)
+            #expect(blockBitmap < filesystemBlocks)
+            #expect(inodeBitmap < filesystemBlocks)
+            #expect(inodeTable + inodeTableBlocks <= filesystemBlocks)
+            allocatedMetadata += [blockBitmap, inodeBitmap]
+            allocatedMetadata += Array(inodeTable..<(inodeTable + inodeTableBlocks))
+
+            try file.seek(toOffset: blockBitmap * ext4.blockSize)
+            let bitmap = try #require(try file.read(upToCount: Int(ext4.blockSize)))
+            #expect(bitmap.count == Int(ext4.blockSize))
+            let validBlocks = min(blocksPerGroup, filesystemBlocks - group * blocksPerGroup)
+            var freeBlocks: UInt64 = 0
+            for block in 0..<blocksPerGroup {
+                let allocated = bitmap[Int(block / 8)] & (1 << (block % 8)) != 0
+                if block < validBlocks {
+                    if !allocated { freeBlocks += 1 }
+                } else {
+                    #expect(allocated)
+                }
+            }
+            #expect(freeBlocks == UInt64(descriptor.freeBlocksCountLow))
+            totalFreeBlocks += freeBlocks
+        }
+        #expect(totalFreeBlocks == UInt64(ext4.superBlock.freeBlocksCountLow))
+        for block in allocatedMetadata {
+            let owner = try ext4.getGroupDescriptor(UInt32(block / blocksPerGroup))
+            try file.seek(toOffset: UInt64(owner.blockBitmapLow) * ext4.blockSize + (block % blocksPerGroup) / 8)
+            let byte = try #require(try file.read(upToCount: 1)?.first)
+            #expect(byte & (1 << (block % 8)) != 0)
+        }
     }
 }
