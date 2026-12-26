@@ -1015,29 +1015,27 @@ public final class LinuxContainer: Container, Sendable {
     /// A more traditional default set of mounts that OCI runtimes typically employ.
     public static func defaultOCIMounts() -> [Mount] {
         let defaultOptions = ["nosuid", "noexec", "nodev"]
-        return [
+        let stockDev = Self.defaultMounts().first(where: Self.isDevtmpfsOnDev)
+        let mounts: [Mount?] = [
             .any(type: "proc", source: "proc", destination: "/proc"),
-            Self.ociDevMount,
+            stockDev.map { Self.ociDevMount(destination: $0.destination) },
             .any(type: "devpts", source: "devpts", destination: "/dev/pts", options: ["nosuid", "noexec", "newinstance", "gid=5", "mode=0620", "ptmxmode=0666"]),
             .any(type: "sysfs", source: "sysfs", destination: "/sys", options: defaultOptions),
             .any(type: "mqueue", source: "mqueue", destination: "/dev/mqueue", options: defaultOptions),
             .any(type: "tmpfs", source: "tmpfs", destination: "/dev/shm", options: defaultOptions + ["mode=1777", "size=65536k"]),
             .any(type: "cgroup2", source: "none", destination: "/sys/fs/cgroup", options: defaultOptions),
         ]
+        return mounts.compactMap { $0 }
     }
 
-    /// `/dev` as an OCI runtime expects to find it: a fresh tmpfs. Shared by
-    /// ``defaultOCIMounts()`` and ``mountsForRuntime()`` so the two can't drift.
-    private static let ociDevMount = Mount.any(
-        type: "tmpfs",
-        source: "tmpfs",
-        destination: "/dev",
-        options: ["nosuid", "mode=755", "size=65536k"]
-    )
-
-    /// Whether `mount` puts a devtmpfs on `/dev`.
+    /// The stock device mount is an absolute path with one component named dev.
     private static func isDevtmpfsOnDev(_ mount: Mount) -> Bool {
-        mount.type == "devtmpfs" && FilePath(mount.destination).lexicallyNormalized().string == "/dev"
+        let path = FilePath(mount.destination).lexicallyNormalized()
+        return mount.type == "devtmpfs" && path.isAbsolute && path.removingRoot() == FilePath("dev")
+    }
+
+    private static func ociDevMount(destination: String) -> Mount {
+        .any(type: "tmpfs", source: "tmpfs", destination: destination, options: ["nosuid", "mode=755", "size=65536k"])
     }
 
     /// The mounts to attach to the VM and hand to the runtime, with `/dev`
@@ -1080,7 +1078,7 @@ public final class LinuxContainer: Container, Sendable {
                 )
                 continue
             }
-            mounts[index] = Self.ociDevMount
+            mounts[index] = Self.ociDevMount(destination: FilePath(mounts[index].destination).lexicallyNormalized().string)
         }
         return mounts
     }
@@ -2018,14 +2016,13 @@ extension LinuxContainer {
                 ? try Self.fileStatus(path: transferSource.path, operation: "copyIn")
                 : nil
             let fileMode = sourceStat.map { UInt32($0.st_mode) } ?? mode
+            let uid = sourceStat.map { UInt32($0.st_uid) } ?? 0
+            let gid = sourceStat.map { UInt32($0.st_gid) } ?? 0
 
             let root = self.root
-            let destinationPath: String = try await state.vm.withAgent { agent in
-                guard let vminitd = agent as? Vminitd else {
-                    throw ContainerizationError(.unsupported, message: "copyIn requires Vminitd agent")
-                }
+            let destinationPath: String = try await state.vm.withCopyAgent(operation: "copyIn") { vminitd in
 
-                return try await self.resolveCopyInDestination(
+                try await self.resolveCopyInDestination(
                     from: source,
                     to: destination,
                     sourceIsDirectory: isArchive,
@@ -2041,86 +2038,57 @@ extension LinuxContainer {
             let listener = try state.vm.listen(port)
             defer { try? listener.finish() }
 
-            try await withThrowingTaskGroup(of: Void.self) { group in
-                group.addTask {
-                    try await state.vm.withAgent { agent in
-                        guard let vminitd = agent as? Vminitd else {
-                            throw ContainerizationError(.unsupported, message: "copyIn requires Vminitd agent")
+            @Sendable func requestCopy() async throws {
+                try await state.vm.withCopyAgent(operation: "copyIn") { vminitd in
+                    try await vminitd.copy(
+                        direction: .copyIn,
+                        root: root,
+                        path: destinationPath,
+                        vsockPort: port,
+                        mode: fileMode,
+                        createParents: createParents,
+                        isArchive: isArchive,
+                        preserveOwnership: isArchive ? preserveOwnership : sourceStat != nil,
+                        uid: uid,
+                        gid: gid
+                    )
+                }
+            }
+
+            @Sendable func transferCopy() async throws {
+                guard let conn = await listener.first(where: { _ in true }) else {
+                    throw ContainerizationError(.internalError, message: "copyIn: vsock connection not established")
+                }
+                try listener.finish()
+
+                try await self.performCopy {
+                    defer { conn.closeFile() }
+
+                    if isArchive {
+                        let writer = try ArchiveWriter(configuration: .init(format: .pax, filter: .gzip))
+                        try writer.open(fileDescriptor: conn.fileDescriptor)
+                        try writer.archiveDirectory(transferSource)
+                        try writer.finishEncoding()
+                    } else {
+                        let srcFd = open(transferSource.path, O_RDONLY)
+                        guard srcFd != -1 else {
+                            throw ContainerizationError(
+                                .internalError,
+                                message: "copyIn: failed to open '\(source.path)': \(String(cString: strerror(errno)))"
+                            )
                         }
-                        try await vminitd.copy(
-                            direction: .copyIn,
-                            root: root,
-                            path: destinationPath,
-                            vsockPort: port,
-                            mode: fileMode,
-                            createParents: createParents,
-                            isArchive: isArchive,
-                            preserveOwnership: isArchive ? preserveOwnership : sourceStat != nil,
-                            uid: sourceStat.map { UInt32($0.st_uid) } ?? 0,
-                            gid: sourceStat.map { UInt32($0.st_gid) } ?? 0
+                        defer { close(srcFd) }
+
+                        try Self.transferFileBytes(
+                            from: srcFd, to: conn.fileDescriptor, chunkSize: chunkSize, operation: "copyIn", writingToVsock: true
                         )
                     }
                 }
+            }
 
-                group.addTask {
-                    guard let conn = await listener.first(where: { _ in true }) else {
-                        throw ContainerizationError(.internalError, message: "copyIn: vsock connection not established")
-                    }
-                    try listener.finish()
-
-                    try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
-                        self.copyQueue.async {
-                            do {
-                                defer { conn.closeFile() }
-
-                                if isArchive {
-                                    let writer = try ArchiveWriter(configuration: .init(format: .pax, filter: .gzip))
-                                    try writer.open(fileDescriptor: conn.fileDescriptor)
-                                    try writer.archiveDirectory(transferSource)
-                                    try writer.finishEncoding()
-                                } else {
-                                    let srcFd = open(transferSource.path, O_RDONLY)
-                                    guard srcFd != -1 else {
-                                        throw ContainerizationError(
-                                            .internalError,
-                                            message: "copyIn: failed to open '\(source.path)': \(String(cString: strerror(errno)))"
-                                        )
-                                    }
-                                    defer { close(srcFd) }
-
-                                    var buf = [UInt8](repeating: 0, count: chunkSize)
-                                    while true {
-                                        let n = read(srcFd, &buf, buf.count)
-                                        if n == 0 { break }
-                                        guard n > 0 else {
-                                            throw ContainerizationError(
-                                                .internalError,
-                                                message: "copyIn: read error: \(String(cString: strerror(errno)))"
-                                            )
-                                        }
-                                        var written = 0
-                                        while written < n {
-                                            let w = buf.withUnsafeBytes { ptr in
-                                                write(conn.fileDescriptor, ptr.baseAddress! + written, n - written)
-                                            }
-                                            guard w > 0 else {
-                                                throw ContainerizationError(
-                                                    .internalError,
-                                                    message: "copyIn: vsock write error: \(String(cString: strerror(errno)))"
-                                                )
-                                            }
-                                            written += w
-                                        }
-                                    }
-                                }
-                                continuation.resume()
-                            } catch {
-                                continuation.resume(throwing: error)
-                            }
-                        }
-                    }
-                }
-
+            try await withThrowingTaskGroup(of: Void.self) { group in
+                group.addTask(operation: requestCopy)
+                group.addTask(operation: transferCopy)
                 try await group.waitForAll()
             }
         }
@@ -2198,114 +2166,86 @@ extension LinuxContainer {
             defer { try? listener.finish() }
 
             let (metadataStream, metadataCont) = AsyncStream.makeStream(of: Vminitd.CopyMetadata.self)
+            let receiveMetadata: @Sendable (Vminitd.CopyMetadata) -> Void = { metadata in
+                metadataCont.yield(metadata)
+                metadataCont.finish()
+            }
             let producerError = CopyOutProducerError()
             defer {
                 metadataCont.finish()
                 try? listener.finish()
             }
 
-            try await withThrowingTaskGroup(of: Void.self) { group in
-                group.addTask {
-                    defer { metadataCont.finish() }
-                    do {
-                        try await state.vm.withAgent { agent in
-                            guard let vminitd = agent as? Vminitd else {
-                                throw ContainerizationError(.unsupported, message: "copyOut requires Vminitd agent")
-                            }
-                            try await vminitd.copy(
-                                direction: .copyOut,
-                                root: root,
-                                path: sourcePath,
-                                vsockPort: port,
-                                followSymlink: followSymlink,
-                                onMetadata: { meta in
-                                    metadataCont.yield(meta)
-                                    metadataCont.finish()
-                                }
-                            )
-                        }
-                    } catch {
-                        // A guest-side validation error can arrive before either stream
-                        // yields. Finish both so the sibling task releases the state lock.
-                        producerError.store(error)
-                        metadataCont.finish()
-                        try? listener.finish()
+            @Sendable func requestCopy() async throws {
+                defer { metadataCont.finish() }
+                do {
+                    try await state.vm.withCopyAgent(operation: "copyOut") { vminitd in
+                        try await vminitd.copy(
+                            direction: .copyOut,
+                            root: root,
+                            path: sourcePath,
+                            vsockPort: port,
+                            followSymlink: followSymlink,
+                            onMetadata: receiveMetadata
+                        )
+                    }
+                } catch {
+                    // A guest-side validation error can arrive before either stream
+                    // yields. Finish both so the sibling task releases the state lock.
+                    producerError.store(error)
+                    metadataCont.finish()
+                    try? listener.finish()
+                    throw error
+                }
+            }
+
+            @Sendable func transferCopy() async throws {
+                guard let metadata = await metadataStream.first(where: { _ in true }) else {
+                    if let error = producerError.load() {
                         throw error
                     }
+                    throw ContainerizationError(.internalError, message: "copyOut: no metadata received")
                 }
 
-                group.addTask {
-                    guard let metadata = await metadataStream.first(where: { _ in true }) else {
-                        if let error = producerError.load() {
-                            throw error
-                        }
-                        throw ContainerizationError(.internalError, message: "copyOut: no metadata received")
+                guard let conn = await listener.first(where: { _ in true }) else {
+                    if let error = producerError.load() {
+                        throw error
                     }
+                    throw ContainerizationError(.internalError, message: "copyOut: vsock connection not established")
+                }
+                try listener.finish()
 
-                    guard let conn = await listener.first(where: { _ in true }) else {
-                        if let error = producerError.load() {
-                            throw error
+                try await self.performCopy {
+                    defer { conn.closeFile() }
+
+                    if metadata.isArchive {
+                        try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
+                        let fh = FileHandle(fileDescriptor: dup(conn.fileDescriptor), closeOnDealloc: true)
+                        let reader = try ArchiveReader(format: .pax, filter: .gzip, fileHandle: fh)
+                        _ = try reader.extractContents(to: destination)
+                    } else {
+                        let destFd = open(destination.path, O_WRONLY | O_CREAT | O_TRUNC, 0o644)
+                        guard destFd != -1 else {
+                            throw ContainerizationError(
+                                .internalError,
+                                message: "copyOut: failed to open '\(destination.path)': \(String(cString: strerror(errno)))"
+                            )
                         }
-                        throw ContainerizationError(.internalError, message: "copyOut: vsock connection not established")
-                    }
-                    try listener.finish()
+                        defer { close(destFd) }
 
-                    try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
-                        self.copyQueue.async {
-                            do {
-                                defer { conn.closeFile() }
-
-                                if metadata.isArchive {
-                                    try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
-                                    let fh = FileHandle(fileDescriptor: dup(conn.fileDescriptor), closeOnDealloc: true)
-                                    let reader = try ArchiveReader(format: .pax, filter: .gzip, fileHandle: fh)
-                                    _ = try reader.extractContents(to: destination)
-                                } else {
-                                    let destFd = open(destination.path, O_WRONLY | O_CREAT | O_TRUNC, 0o644)
-                                    guard destFd != -1 else {
-                                        throw ContainerizationError(
-                                            .internalError,
-                                            message: "copyOut: failed to open '\(destination.path)': \(String(cString: strerror(errno)))"
-                                        )
-                                    }
-                                    defer { close(destFd) }
-
-                                    var buf = [UInt8](repeating: 0, count: chunkSize)
-                                    while true {
-                                        let n = read(conn.fileDescriptor, &buf, buf.count)
-                                        if n == 0 { break }
-                                        guard n > 0 else {
-                                            throw ContainerizationError(
-                                                .internalError,
-                                                message: "copyOut: vsock read error: \(String(cString: strerror(errno)))"
-                                            )
-                                        }
-                                        var written = 0
-                                        while written < n {
-                                            let w = buf.withUnsafeBytes { ptr in
-                                                write(destFd, ptr.baseAddress! + written, n - written)
-                                            }
-                                            guard w > 0 else {
-                                                throw ContainerizationError(
-                                                    .internalError,
-                                                    message: "copyOut: write error: \(String(cString: strerror(errno)))"
-                                                )
-                                            }
-                                            written += w
-                                        }
-                                    }
-                                    if preserveOwnership {
-                                        self.applyCopyOutAttributes(metadata, to: destFd)
-                                    }
-                                }
-                                continuation.resume()
-                            } catch {
-                                continuation.resume(throwing: error)
-                            }
+                        try Self.transferFileBytes(
+                            from: conn.fileDescriptor, to: destFd, chunkSize: chunkSize, operation: "copyOut", writingToVsock: false
+                        )
+                        if preserveOwnership {
+                            self.applyCopyOutAttributes(metadata, to: destFd)
                         }
                     }
                 }
+            }
 
+            try await withThrowingTaskGroup(of: Void.self) { group in
+                group.addTask(operation: requestCopy)
+                group.addTask(operation: transferCopy)
                 try await group.waitForAll()
             }
         }
@@ -2335,65 +2275,53 @@ extension LinuxContainer {
             let producerError = CopyOutProducerError()
             defer { try? listener.finish() }
 
-            try await withThrowingTaskGroup(of: Void.self) { group in
-                group.addTask {
-                    do {
-                        try await state.vm.withAgent { agent in
-                            guard let vminitd = agent as? Vminitd else {
-                                throw ContainerizationError(
-                                    .unsupported,
-                                    message: "copyIn requires Vminitd agent"
-                                )
-                            }
-                            try await vminitd.copy(
-                                direction: .copyIn,
-                                root: root,
-                                path: destinationPath,
-                                vsockPort: port,
-                                createParents: createParents,
-                                isArchive: true,
-                                preserveOwnership: preserveOwnership
-                            )
-                        }
-                    } catch {
-                        producerError.store(error)
-                        try? listener.finish()
-                        try? archiveFd.close()
-                        throw error
-                    }
-                }
-
-                group.addTask {
-                    guard let conn = await listener.first(where: { _ in true }) else {
-                        if let error = producerError.load() {
-                            throw error
-                        }
-                        throw ContainerizationError(
-                            .internalError,
-                            message: "copyIn: vsock connection not established"
+            @Sendable func requestCopy() async throws {
+                do {
+                    try await state.vm.withCopyAgent(operation: "copyIn") { vminitd in
+                        try await vminitd.copy(
+                            direction: .copyIn,
+                            root: root,
+                            path: destinationPath,
+                            vsockPort: port,
+                            createParents: createParents,
+                            isArchive: true,
+                            preserveOwnership: preserveOwnership
                         )
                     }
-                    try listener.finish()
-
-                    try await withCheckedThrowingContinuation {
-                        (continuation: CheckedContinuation<Void, any Error>) in
-                        self.copyQueue.async {
-                            do {
-                                defer { conn.closeFile() }
-                                try Self.spliceFd(
-                                    from: archiveFd.fileDescriptor,
-                                    to: conn.fileDescriptor,
-                                    chunkSize: chunkSize,
-                                    label: "copyIn"
-                                )
-                                continuation.resume()
-                            } catch {
-                                continuation.resume(throwing: error)
-                            }
-                        }
-                    }
+                } catch {
+                    producerError.store(error)
+                    try? listener.finish()
+                    try? archiveFd.close()
+                    throw error
                 }
+            }
 
+            @Sendable func transferCopy() async throws {
+                guard let conn = await listener.first(where: { _ in true }) else {
+                    if let error = producerError.load() {
+                        throw error
+                    }
+                    throw ContainerizationError(
+                        .internalError,
+                        message: "copyIn: vsock connection not established"
+                    )
+                }
+                try listener.finish()
+
+                try await self.performCopy {
+                    defer { conn.closeFile() }
+                    try Self.spliceFd(
+                        from: archiveFd.fileDescriptor,
+                        to: conn.fileDescriptor,
+                        chunkSize: chunkSize,
+                        label: "copyIn"
+                    )
+                }
+            }
+
+            try await withThrowingTaskGroup(of: Void.self) { group in
+                group.addTask(operation: requestCopy)
+                group.addTask(operation: transferCopy)
                 try await group.waitForAll()
             }
         }
@@ -2421,86 +2349,116 @@ extension LinuxContainer {
             defer { self.hostVsockPorts.release(port) }
             let listener = try state.vm.listen(port)
             let (metadataStream, metadataCont) = AsyncStream.makeStream(of: Vminitd.CopyMetadata.self)
+            let receiveMetadata: @Sendable (Vminitd.CopyMetadata) -> Void = { metadata in
+                metadataCont.yield(metadata)
+                metadataCont.finish()
+            }
             let producerError = CopyOutProducerError()
             defer {
                 metadataCont.finish()
                 try? listener.finish()
             }
 
-            try await withThrowingTaskGroup(of: Void.self) { group in
-                group.addTask {
-                    do {
-                        try await state.vm.withAgent { agent in
-                            guard let vminitd = agent as? Vminitd else {
-                                throw ContainerizationError(
-                                    .unsupported,
-                                    message: "copyOut requires Vminitd agent"
-                                )
-                            }
-                            try await vminitd.copy(
-                                direction: .copyOut,
-                                root: root,
-                                path: sourcePath,
-                                vsockPort: port,
-                                isArchive: true,
-                                followSymlink: followSymlink,
-                                copyContents: copyContents,
-                                onMetadata: { metadata in
-                                    metadataCont.yield(metadata)
-                                    metadataCont.finish()
-                                }
-                            )
-                        }
-                    } catch {
-                        producerError.store(error)
-                        metadataCont.finish()
-                        try? listener.finish()
-                        try? archiveFd.close()
+            @Sendable func requestCopy() async throws {
+                do {
+                    try await state.vm.withCopyAgent(operation: "copyOut") { vminitd in
+                        try await vminitd.copy(
+                            direction: .copyOut,
+                            root: root,
+                            path: sourcePath,
+                            vsockPort: port,
+                            isArchive: true,
+                            followSymlink: followSymlink,
+                            copyContents: copyContents,
+                            onMetadata: receiveMetadata
+                        )
+                    }
+                } catch {
+                    producerError.store(error)
+                    metadataCont.finish()
+                    try? listener.finish()
+                    try? archiveFd.close()
+                    throw error
+                }
+            }
+
+            @Sendable func transferCopy() async throws {
+                guard await metadataStream.first(where: { _ in true }) != nil else {
+                    if let error = producerError.load() {
                         throw error
                     }
+                    throw ContainerizationError(
+                        .internalError,
+                        message: "copyOut: no metadata received"
+                    )
                 }
-
-                group.addTask {
-                    guard await metadataStream.first(where: { _ in true }) != nil else {
-                        if let error = producerError.load() {
-                            throw error
-                        }
-                        throw ContainerizationError(
-                            .internalError,
-                            message: "copyOut: no metadata received"
-                        )
+                guard let conn = await listener.first(where: { _ in true }) else {
+                    if let error = producerError.load() {
+                        throw error
                     }
-                    guard let conn = await listener.first(where: { _ in true }) else {
-                        if let error = producerError.load() {
-                            throw error
-                        }
-                        throw ContainerizationError(
-                            .internalError,
-                            message: "copyOut: vsock connection not established"
-                        )
-                    }
-                    try listener.finish()
-
-                    try await withCheckedThrowingContinuation {
-                        (continuation: CheckedContinuation<Void, any Error>) in
-                        self.copyQueue.async {
-                            do {
-                                defer { conn.closeFile() }
-                                try Self.spliceFd(
-                                    from: conn.fileDescriptor,
-                                    to: archiveFd.fileDescriptor,
-                                    chunkSize: chunkSize,
-                                    label: "copyOut"
-                                )
-                                continuation.resume()
-                            } catch {
-                                continuation.resume(throwing: error)
-                            }
-                        }
-                    }
+                    throw ContainerizationError(
+                        .internalError,
+                        message: "copyOut: vsock connection not established"
+                    )
                 }
+                try listener.finish()
 
+                try await self.performCopy {
+                    defer { conn.closeFile() }
+                    try Self.spliceFd(
+                        from: conn.fileDescriptor,
+                        to: archiveFd.fileDescriptor,
+                        chunkSize: chunkSize,
+                        label: "copyOut"
+                    )
+                }
+            }
+
+            try await withThrowingTaskGroup(of: Void.self) { group in
+                group.addTask(operation: requestCopy)
+                group.addTask(operation: transferCopy)
                 try await group.waitForAll()
+            }
+        }
+    }
+
+    /// Run blocking file I/O on the serial copy queue.
+    private func performCopy(_ operation: @escaping @Sendable () throws -> Void) async throws {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+            self.copyQueue.async {
+                continuation.resume(with: Result(catching: operation))
+            }
+        }
+    }
+
+    static func transferFileBytes(
+        from source: Int32,
+        to destination: Int32,
+        chunkSize: Int,
+        operation: String,
+        writingToVsock: Bool
+    ) throws {
+        try Self.validateCopyChunkSize(chunkSize)
+        let readContext = writingToVsock ? "read" : "vsock read"
+        let writeContext = writingToVsock ? "vsock write" : "write"
+        var buffer = [UInt8](repeating: 0, count: chunkSize)
+        while true {
+            let count = read(source, &buffer, buffer.count)
+            if count == 0 { return }
+            guard count > 0 else {
+                throw ContainerizationError(.internalError, message: "\(operation): \(readContext) error: \(String(cString: strerror(errno)))")
+            }
+            var written = 0
+            while written < count {
+                let offset = written
+                let size = count - offset
+                let result = buffer.withUnsafeBytes { bytes in
+                    write(destination, bytes.baseAddress?.advanced(by: offset), size)
+                }
+                guard result > 0 else {
+                    throw ContainerizationError(.internalError, message: "\(operation): \(writeContext) error: \(String(cString: strerror(errno)))")
+                }
+                written += result
             }
         }
     }
@@ -2596,6 +2554,15 @@ extension LinuxContainer {
 }
 
 extension VirtualMachineInstance {
+    fileprivate func withCopyAgent<T>(operation: String, _ fn: @Sendable (Vminitd) async throws -> T) async throws -> T {
+        try await self.withAgent { agent in
+            guard let vminitd = agent as? Vminitd else {
+                throw ContainerizationError(.unsupported, message: "\(operation) requires Vminitd agent")
+            }
+            return try await fn(vminitd)
+        }
+    }
+
     /// Scoped access to an agent instance to ensure the resources are always freed (mostly close(2)'ing
     /// the vsock fd)
     func withAgent<T>(fn: @Sendable (VirtualMachineAgent) async throws -> T) async throws -> T {

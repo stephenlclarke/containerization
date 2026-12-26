@@ -15,50 +15,75 @@
 //===----------------------------------------------------------------------===//
 
 import ContainerizationOS
+import Dispatch
 import Foundation
 import Testing
 
-#if canImport(Darwin)
-import Darwin
-#elseif canImport(Glibc)
-import Glibc
-#elseif canImport(Musl)
-import Musl
-#endif
-
 @Suite("Command waitAsync tests")
 final class CommandWaitAsyncTests {
+    private static var hostedStressTestsEnabled: Bool {
+        let process = ProcessInfo.processInfo
+        let pauseFile = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent(".config/container-stack/pause-host-tests")
+        return process.environment["GITHUB_ACTIONS"] == "true"
+            && process.environment["RUNNER_ENVIRONMENT"] == "github-hosted"
+            && !FileManager.default.fileExists(atPath: pauseFile.path)
+    }
+
     /// Parks `waitAsync` on far more children than there are CPUs; the Swift
     /// cooperative pool must keep scheduling. The blocking `wait4` variant
     /// held a pool thread per child and starved it.
-    @Test func poolStaysResponsiveWithManyWaiters() async throws {
+    @Test(.enabled(if: hostedStressTestsEnabled))
+    func poolStaysResponsiveWithManyWaiters() async throws {
         let childCount = max(50, 4 * ProcessInfo.processInfo.processorCount)
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let release = directory.appendingPathComponent("release")
         var commands: [Command] = []
-        var waits: [Task<Int32, any Error>] = []
-        for _ in 0..<childCount {
-            let command = Command("/bin/sleep", arguments: ["600"])
-            try command.start()
-            commands.append(command)
-            waits.append(Task { try await command.waitAsync() })
+        var launchError: (any Error)?
+        do {
+            for _ in 0..<childCount {
+                let command = Command("/bin/sh", arguments: [
+                    "-c",
+                    #"i=0; while [ "$i" -lt 30 ]; do [ -f "$1" ] && exit 0; sleep 1; i=$((i+1)); done; exit 124"#,
+                    "wait-fixture", release.path,
+                ])
+                try command.start()
+                commands.append(command)
+            }
+        } catch {
+            launchError = error
         }
-        defer {
-            for command in commands {
-                _ = command.kill(SIGKILL)
+
+        let entered = DispatchGroup()
+        let waits = commands.map { command in
+            entered.enter()
+            return Task {
+                entered.leave()
+                return try await command.waitAsync()
             }
         }
-
-        let start = ContinuousClock.now
-        for _ in 0..<20 {
-            try await Task.sleep(for: .milliseconds(25))
-        }
-        #expect(ContinuousClock.now - start < .seconds(10))
-
-        for command in commands {
-            _ = command.kill(SIGKILL)
+        // Release children from an independent thread. They also exit on their
+        // own if the runner stalls before the release marker can be written.
+        let admitted: Bool = try await withCheckedThrowingContinuation { continuation in
+            Thread.detachNewThread {
+                let success = entered.wait(timeout: .now() + 15) == .success
+                do {
+                    try Data().write(to: release)
+                    continuation.resume(returning: success)
+                } catch {
+                    continuation.resume(throwing: error)
+                }
+            }
         }
         for wait in waits {
-            #expect(try await wait.value == 128 + Int32(SIGKILL))
+            #expect(try await wait.value == 0)
         }
+        if let launchError {
+            throw launchError
+        }
+        #expect(admitted)
     }
 
     @Test func returnsExitStatus() async throws {

@@ -19,6 +19,7 @@
 
 import argparse
 import os
+import platform
 import subprocess
 import sys
 from pathlib import Path
@@ -121,7 +122,8 @@ def main(arguments: Sequence[str] | None = None) -> int:
     args = parse_args(sys.argv[1:] if arguments is None else arguments)
     try:
         executables = discover_test_executables(args.build_bin_dir.resolve())
-        command = llvm_cov_command(args.mode, args.compilation_dir.resolve(), args.profile.resolve(), executables)
+        tool = ("xcrun", "llvm-cov") if platform.system() == "Darwin" else ("llvm-cov",)
+        command = llvm_cov_command(args.mode, args.compilation_dir.resolve(), args.profile.resolve(), executables, tool)
         write_report(command, args.output.resolve())
     except (OSError, subprocess.CalledProcessError, ValueError) as error:
         print(f"coverage report failed: {error}", file=sys.stderr)

@@ -52,23 +52,33 @@ public struct Vminitd: Sendable {
     private let retainedConnection: FileHandle
     private let connectionTask: Task<Void, Error>
 
+    private typealias ConfiguredChannel = HTTP2ClientTransport.WrappedChannel.ConfiguredChannel
+
+    private static func connectTransport(
+        connection: FileHandle,
+        group: any EventLoopGroup,
+        configure: @escaping @Sendable (any Channel) -> EventLoopFuture<ConfiguredChannel>
+    ) async throws -> ConfiguredChannel {
+        try await withCheckedThrowingContinuation { continuation in
+            ClientBootstrap(group: group)
+                .channelInitializer { channel in
+                    configure(channel).map { configured in
+                        continuation.resume(returning: configured)
+                    }
+                }
+                .withConnectedSocket(connection.fileDescriptor)
+                .whenFailure { error in
+                    continuation.resume(throwing: error)
+                }
+        }
+    }
+
     public init(connection: FileHandle, group: any EventLoopGroup) async throws {
         let transport = try await HTTP2ClientTransport.WrappedChannel.wrapping(
             config: Vminitd.transportConfig(),
             serviceConfig: .init()
         ) { configure in
-            try await withCheckedThrowingContinuation { continuation in
-                ClientBootstrap(group: group)
-                    .channelInitializer { channel in
-                        configure(channel).map { configured in
-                            continuation.resume(returning: configured)
-                        }
-                    }
-                    .withConnectedSocket(connection.fileDescriptor)
-                    .whenFailure { error in
-                        continuation.resume(throwing: error)
-                    }
-            }
+            try await Self.connectTransport(connection: connection, group: group, configure: configure)
         }
         let grpcClient = GRPCClient(transport: transport)
         self.grpcClient = grpcClient

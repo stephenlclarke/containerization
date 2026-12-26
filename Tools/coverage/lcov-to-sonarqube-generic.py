@@ -49,7 +49,8 @@ def parse_lcov(path: Path, root: Path) -> dict[str, dict[int, bool]]:
                 files.setdefault(current, {})
         elif line.startswith("DA:") and current is not None:
             number, count, *_ = line[3:].split(",")
-            files[current][int(number)] = int(count) > 0
+            line_number = int(number)
+            files[current][line_number] = files[current].get(line_number, False) or int(count) > 0
         elif line == "end_of_record":
             current = None
     return files
@@ -73,16 +74,22 @@ def write_xml(files: dict[str, dict[int, bool]], output: Path) -> None:
 
 
 def main() -> int:
-    """Convert one project-confined LCOV report."""
-    if len(sys.argv) != 3:
-        print("usage: lcov-to-sonarqube-generic.py <input.lcov> <output.xml>", file=sys.stderr)
+    """Combine project-relative line coverage from one or more LCOV reports."""
+    if len(sys.argv) < 3:
+        print("usage: lcov-to-sonarqube-generic.py <input.lcov> <output.xml> [other.lcov ...]", file=sys.stderr)
         return 2
     root = Path.cwd().resolve()
-    input_path = Path(sys.argv[1]).resolve()
     output_path = Path(sys.argv[2]).resolve()
-    input_path.relative_to(root)
     output_path.relative_to(root)
-    write_xml(parse_lcov(input_path, root), output_path)
+    files: dict[str, dict[int, bool]] = {}
+    for name in [sys.argv[1], *sys.argv[3:]]:
+        input_path = Path(name).resolve()
+        input_path.relative_to(root)
+        for source, lines in parse_lcov(input_path, root).items():
+            combined = files.setdefault(source, {})
+            for number, covered in lines.items():
+                combined[number] = combined.get(number, False) or covered
+    write_xml(files, output_path)
     return 0
 
 
