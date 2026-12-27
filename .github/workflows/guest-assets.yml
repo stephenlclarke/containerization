@@ -1,7 +1,7 @@
 name: Publish tested fork guest assets
 on:
   workflow_run:
-    workflows: ["Build containerization", "Linux build", "SonarQube"]
+    workflows: ["Build containerization", "Linux build"]
     types: [completed]
     branches: [main]
 
@@ -30,7 +30,7 @@ jobs:
           SHA: ${{ github.event.workflow_run.head_sha }}
         run: |
           set -euo pipefail
-          for spec in 'containerization-build.yml|containerization / Build and Test repo' 'linux-build.yml|Linux compile check' 'sonar.yml|Analyze Swift'; do
+          for spec in 'containerization-build.yml|containerization / Build and Test repo' 'linux-build.yml|Linux compile check'; do
             workflow=${spec%%|*}
             job=${spec#*|}
             run=$(gh run list -R "$GITHUB_REPOSITORY" -w "$workflow" --commit "$SHA" \
@@ -40,9 +40,12 @@ jobs:
               exit 0
             fi
             id=$(jq -er '.[0].databaseId' <<< "$run")
-            gh run view "$id" -R "$GITHUB_REPOSITORY" --json jobs |
-              jq -e --arg name "$job" 'any(.jobs[]; .name == $name and .conclusion == "success")' >/dev/null
-            if [[ $workflow == containerization-build.yml ]]; then build=$id; fi
+            jobs=$(gh run view "$id" -R "$GITHUB_REPOSITORY" --json jobs)
+            jq -e --arg name "$job" 'any(.jobs[]; .name == $name and .conclusion == "success")' <<< "$jobs" >/dev/null
+            if [[ $workflow == containerization-build.yml ]]; then
+              jq -e 'any(.jobs[]; .name == "Analyze Swift" and .conclusion == "success")' <<< "$jobs" >/dev/null
+              build=$id
+            fi
           done
           echo "build=$build" >> "$GITHUB_OUTPUT"
 
