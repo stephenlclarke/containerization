@@ -41,7 +41,17 @@ jobs:
             fi
             id=$(jq -er '.[0].databaseId' <<< "$run")
             jobs=$(gh run view "$id" -R "$GITHUB_REPOSITORY" --json jobs)
-            jq -e --arg name "$job" 'any(.jobs[]; .name == $name and .conclusion == "success")' <<< "$jobs" >/dev/null
+            # A skip alone is never Linux qualification. The verifier must
+            # have accepted the exact checkout and its successful PR job.
+            jq -e --arg name "$job" '
+              [.jobs[] | select(.name == $name)] as $matches |
+              ($matches | length) == 1 and
+              ($matches[0].conclusion == "success" or
+                ($name == "Linux compile check" and $matches[0].conclusion == "skipped" and
+                 any(.jobs[]; .name == "Detect Relevant Changes" and .conclusion == "success" and
+                   (["Check prior Linux evidence", "Confirm verified Linux build and tests"] -
+                    [.steps[] | select(.conclusion == "success") | .name] == []))))
+            ' <<< "$jobs" >/dev/null
             if [[ $workflow == containerization-build.yml ]]; then
               jq -e 'any(.jobs[]; .name == "Analyze Swift" and .conclusion == "success")' <<< "$jobs" >/dev/null
               build=$id
