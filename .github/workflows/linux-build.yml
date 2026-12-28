@@ -107,7 +107,7 @@ jobs:
       - name: Check prior Linux evidence
         id: previous
         if: github.repository == 'stephenlclarke/containerization' && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.filter.outputs.heavy == 'true'
-        uses: stephenlclarke/container-compose/.github/actions/verified-checks@d9cd078262929c86e5d518ff63eb09d54474e62f
+        uses: stephenlclarke/container-compose/.github/actions/verified-checks@ba86c9de48d07431687b93f73c01f6547561bc8e
         with:
           spec: |
             {
@@ -118,7 +118,7 @@ jobs:
                 "test": {
                   "job": "Linux compile check",
                   "labels": ["ubuntu-24.04"],
-                  "steps": ["Build containerization", "Build vminitd (glibc)", "Install Static Linux SDK", "Build vminitd (musl)", "Run unit tests", "Record tested Linux checkout"]
+                  "steps": ["Test guest publication receipts", "Build containerization", "Build vminitd (glibc)", "Install Static Linux SDK", "Build vminitd (musl)", "Run unit tests", "Record tested Linux checkout"]
                 }
               }
             }
@@ -162,7 +162,11 @@ jobs:
           fetch-depth: 0
 
       - name: Install system dependencies
-        run: apt-get update && apt-get install -y curl make libarchive-dev libbz2-dev liblzma-dev libssl-dev
+        run: apt-get update && apt-get install -y curl make python3 jq libarchive-dev libbz2-dev liblzma-dev libssl-dev
+
+      - name: Test guest publication receipts
+        if: github.repository == 'stephenlclarke/containerization'
+        run: python3 -B .github/scripts/test_guest_receipt.py
 
       - name: Build containerization
         run: make containerization

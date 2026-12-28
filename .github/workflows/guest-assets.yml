@@ -57,6 +57,28 @@ jobs:
               build=$id
             fi
           done
+          # Both completion events can observe successful prerequisites.
+          # The per-SHA concurrency group serialises their receipt checks.
+          tag="guest-runtime-$SHA"
+          if release=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" 2>/dev/null) &&
+             target=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --jq 'select(.object.type == "commit") | .object.sha') &&
+             [[ "$target" == "$SHA" ]] &&
+             jq -e '.draft == false and .prerelease and (.assets | length == 5) and
+               all(.assets[]; .state == "uploaded" and (.digest | test("^sha256:[0-9a-f]{64}$")))' <<< "$release" >/dev/null; then
+            fingerprint=$(jq -c '[.id, (.assets | sort_by(.name) | map([.id,.name,.digest]))]' <<< "$release" | sha256sum | cut -d' ' -f1)
+            name="verified-guest-$SHA-$build-$fingerprint"
+            prior=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=$name" --jq \
+              'first(.artifacts[] | select(.expired == false) | .workflow_run.id) // empty' || true)
+            if [[ "$prior" =~ ^[0-9]+$ ]] &&
+               gh api "repos/$GITHUB_REPOSITORY/actions/runs/$prior" |
+                 jq -e --arg repo "$GITHUB_REPOSITORY" '
+                   .event == "workflow_run" and .path == ".github/workflows/guest-assets.yml" and
+                   .head_repository.full_name == $repo and .repository.full_name == $repo and
+                   .status == "completed" and .conclusion == "success"' >/dev/null; then
+              echo "Verified guest release and five unchanged assets from run $prior." >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+          fi
           echo "build=$build" >> "$GITHUB_OUTPUT"
 
   publish:
@@ -72,6 +94,7 @@ jobs:
       SHA: ${{ github.event.workflow_run.head_sha }}
     steps:
       - name: Promote the tested guest filesystem and image reference
+        id: promote
         run: |
           set -euo pipefail
           tag="guest-runtime-$SHA"
@@ -102,9 +125,24 @@ jobs:
           # Verify the published bytes against the tested job, never against a checksum supplied by the download.
           target=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --jq 'select(.object.type == "commit") | .object.sha')
           test "$target" = "$SHA"
-          gh release view "$tag" -R "$GITHUB_REPOSITORY" --json isDraft,isPrerelease,assets |
-            jq -e '.isDraft == false and .isPrerelease and ([.assets[].name] | sort) ==
-              ["SHA256SUMS", "guest-runtime.json", "init.rootfs.tar.gz", "initfs.ext4", "vminit.oci.tar"]' >/dev/null
+          release=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag")
+          jq -e '.draft == false and .prerelease and ([.assets[].name] | sort) ==
+              ["SHA256SUMS", "guest-runtime.json", "init.rootfs.tar.gz", "initfs.ext4", "vminit.oci.tar"]' <<< "$release" >/dev/null
           gh release download "$tag" -R "$GITHUB_REPOSITORY" --dir published
           cmp SHA256SUMS published/SHA256SUMS
           (cd published && sha256sum --check --strict ../SHA256SUMS)
+          # Bind the successful comparison to the original asset IDs and digests.
+          for asset in SHA256SUMS guest-runtime.json init.rootfs.tar.gz initfs.ext4 vminit.oci.tar; do
+            digest="sha256:$(sha256sum "$asset" | cut -d' ' -f1)"
+            jq -e --arg name "$asset" --arg digest "$digest" \
+              'any(.assets[]; .name == $name and .digest == $digest and .state == "uploaded")' <<< "$release" >/dev/null
+          done
+          fingerprint=$(jq -c '[.id, (.assets | sort_by(.name) | map([.id,.name,.digest]))]' <<< "$release" | sha256sum | cut -d' ' -f1)
+          echo "receipt=verified-guest-$SHA-$BUILD-$fingerprint" >> "$GITHUB_OUTPUT"
+      - name: Record verified guest downloads
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: ${{ steps.promote.outputs.receipt }}
+          path: guest/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 30
