@@ -1,5 +1,5 @@
 //===----------------------------------------------------------------------===//
-// Copyright © 2025-2026 Apple Inc. and the Containerization project authors.
+// Copyright © 2025-2027 Apple Inc. and the Containerization project authors.
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -50,7 +50,7 @@ extension EXT4.EXT4Reader {
             let (itemPtr, archivePath) = items.removeFirst()
             let item = itemPtr.pointee
             let inode = try self.getInode(number: item.inode)
-            let entry = try archiveEntry(for: inode, path: archivePath)
+            let entry = try archiveEntry(for: inode, number: item.inode, path: archivePath)
             let mode = inode.mode
             let size: UInt64 = (UInt64(inode.sizeHigh) << 32) | UInt64(inode.sizeLow)
             hardlinkTargets[item.inode] = archivePath
@@ -124,7 +124,7 @@ extension EXT4.EXT4Reader {
                 continue
             }
             let inode = try self.getInode(number: number)
-            let entry = try archiveEntry(for: inode, path: archivePath)
+            let entry = try archiveEntry(for: inode, number: number, path: archivePath)
             if let targetPath = hardlinkTargets[number] {
                 entry.hardlink = targetPath.description
                 try writer.writeEntry(entry: entry, data: nil)
@@ -141,7 +141,7 @@ extension EXT4.EXT4Reader {
         try writer.finishEncoding()
     }
 
-    private func archiveEntry(for inode: EXT4.Inode, path: FilePath) throws -> WriteEntry {
+    private func archiveEntry(for inode: EXT4.Inode, number: EXT4.InodeNumber, path: FilePath) throws -> WriteEntry {
         let entry = WriteEntry()
         var attributes: [EXT4.ExtendedAttribute] = []
         let inlineAttributes: [UInt8] = EXT4.tupleToArray(inode.inlineXattrs)
@@ -165,7 +165,7 @@ extension EXT4.EXT4Reader {
         let size = (UInt64(inode.sizeHigh) << 32) | UInt64(inode.sizeLow)
         entry.path = path.description
         guard let entrySize = Int64(exactly: size) else {
-            throw EXT4.Error.invalidExtents
+            throw EXT4.Error.couldNotReadInode(number)
         }
         entry.size = entrySize
         entry.permissions = mode_t(inode.mode)

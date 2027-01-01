@@ -1,5 +1,5 @@
 //===----------------------------------------------------------------------===//
-// Copyright © 2025-2026 Apple Inc. and the Containerization project authors.
+// Copyright © 2025-2027 Apple Inc. and the Containerization project authors.
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -170,10 +170,10 @@ extension EXT4 {
             for (start, end) in extents {
                 try self.seek(block: start)
                 for i in 0..<(end - start) {
-                    guard let dirEntryBlock = try self.handle.read(upToCount: Int(self.blockSize)) else {
+                    guard let dirEntryBlock = try self.handle.read(upToCount: Int(self.blockSize)), dirEntryBlock.count == Int(self.blockSize) else {
                         throw EXT4.Error.couldNotReadBlock(start + i)
                     }
-                    let childEntries = try getDirEntries(dirTree: dirEntryBlock)
+                    let childEntries = try getDirEntries(dirTree: dirEntryBlock, block: start + i)
                     children.append(contentsOf: childEntries)
                 }
             }
@@ -182,7 +182,8 @@ extension EXT4 {
             }
         }
 
-        internal func getDirEntries(dirTree: Data) throws -> [(String, InodeNumber)] {
+        /// Parse a complete disk block strictly. When inspecting a byte fragment, return only its valid prefix.
+        internal func getDirEntries(dirTree: Data, block: UInt32? = nil) throws -> [(String, InodeNumber)] {
             var children: [(String, InodeNumber)] = []
             var offset = 0
             let entrySize = MemoryLayout<DirectoryEntry>.size
@@ -191,12 +192,14 @@ extension EXT4 {
                 // tail of the block. Stop before reading a fixed-size header that
                 // would run past the buffer and trap in `subdata`.
                 guard offset + entrySize <= dirTree.count else {
+                    if let block { throw EXT4.Error.couldNotReadBlock(block) }
                     break
                 }
                 let dirEntry = dirTree.subdata(in: offset..<offset + entrySize).withUnsafeBytes {
                     $0.loadLittleEndian(as: DirectoryEntry.self)
                 }
-                guard dirEntry.recordLength >= entrySize else {
+                guard dirEntry.recordLength >= entrySize, Int(dirEntry.recordLength) <= dirTree.count - offset else {
+                    if let block { throw EXT4.Error.couldNotReadBlock(block) }
                     break
                 }
                 if dirEntry.inode == 0 {
@@ -211,6 +214,7 @@ extension EXT4 {
                 guard Int(dirEntry.recordLength) >= entrySize + nameLength,
                     nameStart + nameLength <= dirTree.count
                 else {
+                    if let block { throw EXT4.Error.couldNotReadBlock(block) }
                     break
                 }
                 let nameData = dirTree.subdata(in: nameStart..<nameStart + nameLength)
