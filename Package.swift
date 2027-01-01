@@ -34,8 +34,9 @@ let package = Package(
         .library(name: "ContainerizationExtras", targets: ["ContainerizationExtras"]),
         .library(name: "ContainerizationArchive", targets: ["ContainerizationArchive"]),
         .library(name: "ContainerizationCgroup", targets: ["Cgroup", "LCShim"]),
-        .library(name: "VminitdCore", targets: ["VminitdCore", "Cgroup", "LCShim"]),
+        .library(name: "VminitdCore", targets: ["VminitdCore", "Cgroup", "CoreError", "CoreOCI", "LCShim"]),
         .library(name: "CloudHypervisor", targets: ["CloudHypervisor"]),
+        .library(name: "ContainerizationTestSupport", targets: ["ContainerizationTestSupport"]),
         .executable(name: "cctl", targets: ["cctl"]),
     ],
     dependencies: [
@@ -44,7 +45,7 @@ let package = Package(
         .package(url: "https://github.com/apple/swift-collections.git", from: "1.2.0"),
         .package(url: "https://github.com/apple/swift-crypto.git", "3.0.0"..<"5.0.0"),
         .package(url: "https://github.com/grpc/grpc-swift-2.git", from: "2.3.0"),
-        .package(url: "https://github.com/grpc/grpc-swift-nio-transport.git", from: "2.9.0"),
+        .package(url: "https://github.com/grpc/grpc-swift-nio-transport.git", from: "2.13.3"),
         .package(url: "https://github.com/grpc/grpc-swift-protobuf.git", from: "2.2.0"),
         .package(url: "https://github.com/apple/swift-protobuf.git", from: "1.36.0"),
         .package(url: "https://github.com/apple/swift-nio.git", from: "2.80.0"),
@@ -61,7 +62,77 @@ let package = Package(
     ],
     targets: [
         .target(
-            name: "ContainerizationError"
+            name: "CoreError",
+            path: "ContainerizationCore/Sources/CoreError"
+        ),
+        .target(
+            name: "CoreShim",
+            path: "ContainerizationCore/Sources/CoreShim"
+        ),
+        .target(
+            name: "CoreSystem",
+            dependencies: [
+                .product(name: "SystemPackage", package: "swift-system"),
+                "CoreShim",
+            ],
+            path: "ContainerizationCore/Sources/CoreSystem"
+        ),
+        .target(
+            name: "CoreProcess",
+            dependencies: [
+                .product(name: "Logging", package: "swift-log"),
+                "CoreSystem",
+            ],
+            path: "ContainerizationCore/Sources/CoreProcess"
+        ),
+        .target(
+            name: "CoreCgroup",
+            dependencies: [
+                .product(name: "Logging", package: "swift-log"),
+                .product(name: "SystemPackage", package: "swift-system"),
+                "CoreSystem",
+                "CoreShim",
+            ],
+            path: "ContainerizationCore/Sources/CoreCgroup",
+            swiftSettings: [.strictMemorySafety()]
+        ),
+        .target(
+            name: "CoreSandboxContext",
+            dependencies: [
+                .product(name: "GRPCCore", package: "grpc-swift-2"),
+                .product(name: "GRPCProtobuf", package: "grpc-swift-protobuf"),
+                .product(name: "SwiftProtobuf", package: "swift-protobuf"),
+            ],
+            path: "ContainerizationCore/Sources/CoreSandboxContext",
+            exclude: ["SandboxContext.proto"]
+        ),
+        .target(
+            name: "CoreNetwork",
+            dependencies: ["CoreError"],
+            path: "ContainerizationCore/Sources/CoreNetwork"
+        ),
+        .target(
+            name: "CoreOCI",
+            dependencies: ["CoreError"],
+            path: "ContainerizationCore/Sources/CoreOCI"
+        ),
+        .target(
+            name: "CoreNetlink",
+            dependencies: [
+                .product(name: "Logging", package: "swift-log"),
+                "CoreNetwork",
+            ],
+            path: "ContainerizationCore/Sources/CoreNetlink"
+        ),
+        .target(
+            name: "ContainerizationError",
+            dependencies: ["CoreError"]
+        ),
+        .testTarget(
+            name: "ContainerizationErrorTests",
+            dependencies: [
+                "ContainerizationError"
+            ]
         ),
         .target(
             name: "Containerization",
@@ -82,10 +153,9 @@ let package = Package(
                 "ContainerizationExtras",
                 "ContainerizationEXT4",
                 "ContainerizationNetlink",
+                "CoreNetwork",
+                "CoreSandboxContext",
                 "CShim",
-            ],
-            exclude: [
-                "../Containerization/SandboxContext/SandboxContext.proto"
             ]
         ),
         .executableTarget(
@@ -207,6 +277,7 @@ let package = Package(
                 "ContainerizationError",
                 "ContainerizationOS",
                 "ContainerizationExtras",
+                "CoreOCI",
             ]
         ),
         .testTarget(
@@ -228,15 +299,17 @@ let package = Package(
         .target(
             name: "ContainerizationNetlink",
             dependencies: [
-                .product(name: "Logging", package: "swift-log"),
-                "ContainerizationOS",
-                "ContainerizationExtras",
+                "CoreError",
+                "CoreNetlink",
+                "CoreNetwork",
             ]
         ),
         .testTarget(
             name: "ContainerizationNetlinkTests",
             dependencies: [
-                "ContainerizationNetlink"
+                "ContainerizationNetlink",
+                "CoreNetlink",
+                "CoreNetwork",
             ]
         ),
         .target(
@@ -245,6 +318,8 @@ let package = Package(
                 .product(name: "Logging", package: "swift-log"),
                 .product(name: "SystemPackage", package: "swift-system"),
                 "CShim",
+                "CoreShim",
+                "CoreSystem",
                 "ContainerizationError",
             ],
             exclude: [
@@ -272,6 +347,7 @@ let package = Package(
             name: "ContainerizationExtras",
             dependencies: [
                 "ContainerizationError",
+                "CoreNetwork",
                 .product(name: "Collections", package: "swift-collections"),
                 .product(name: "Logging", package: "swift-log"),
                 .product(name: "NIOSSL", package: "swift-nio-ssl"),
@@ -282,8 +358,22 @@ let package = Package(
             name: "ContainerizationExtrasTests",
             dependencies: [
                 "ContainerizationExtras",
+                "CoreNetwork",
                 "CShim",
             ]
+        ),
+        .target(
+            name: "ContainerizationTestSupport",
+            dependencies: [
+                .product(name: "Logging", package: "swift-log"),
+                .product(name: "NIOCore", package: "swift-nio"),
+                .product(name: "NIOPosix", package: "swift-nio"),
+                "ContainerizationError",
+            ]
+        ),
+        .testTarget(
+            name: "ContainerizationTestSupportTests",
+            dependencies: ["ContainerizationTestSupport"]
         ),
         .target(
             name: "CShim"
@@ -330,11 +420,9 @@ let package = Package(
         .target(
             name: "Cgroup",
             dependencies: [
-                .product(name: "Logging", package: "swift-log"),
-                "ContainerizationOCI",
-                "ContainerizationOS",
-                .product(name: "SystemPackage", package: "swift-system"),
-                "LCShim",
+                "ContainerizationError",
+                "CoreCgroup",
+                "CoreOCI",
             ],
             path: "vminitd/Sources/Cgroup",
             swiftSettings: [.strictMemorySafety()]
@@ -359,6 +447,8 @@ let package = Package(
                 "CShim",
                 "LCShim",
                 "Cgroup",
+                "CoreProcess",
+                "CoreShim",
             ],
             path: "vminitd/Sources/VminitdCore",
             swiftSettings: [.strictMemorySafety()]
@@ -372,6 +462,7 @@ let package = Package(
                 "ContainerizationOS",
                 .product(name: "GRPCCore", package: "grpc-swift-2"),
                 "VminitdCore",
+                "CoreProcess",
                 .product(name: "Logging", package: "swift-log"),
                 .product(name: "SystemPackage", package: "swift-system"),
             ],
@@ -391,6 +482,7 @@ package.targets.append(
             .product(name: "GRPCCore", package: "grpc-swift-2"),
             "Containerization",
             "ContainerizationArchive",
+            "ContainerizationTestSupport",
         ],
         path: "Sources/Integration"
     )

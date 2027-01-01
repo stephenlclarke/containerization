@@ -1,5 +1,5 @@
 //===----------------------------------------------------------------------===//
-// Copyright © 2025-2026 Apple Inc. and the Containerization project authors.
+// Copyright © 2025-2027 Apple Inc. and the Containerization project authors.
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -57,11 +57,12 @@ extension UnsafeRawBufferPointer {
 
     // Keep both host-byte-order paths testable without changing global state.
     func loadLittleEndian<T>(as _: T.Type, byteOrder: Endianness) -> T {
+        precondition(self.count >= MemoryLayout<T>.size, "loadLittleEndian out of bounds")
         switch byteOrder {
         case .little:
             return self.loadUnaligned(as: T.self)
         case .big:
-            let buffer = Array(self.reversed())
+            let buffer = Array(self.prefix(MemoryLayout<T>.size).reversed())
             return buffer.withUnsafeBytes { ptr in
                 ptr.loadUnaligned(as: T.self)
             }

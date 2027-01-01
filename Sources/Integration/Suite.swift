@@ -538,6 +538,13 @@ struct IntegrationSuite: AsyncParsableCommand {
             Test("multiple execs without delete", testMultipleExecsWithoutDelete),
             Test("sequential execs reuse stdio ports", testSequentialExecsReuseStdioPorts),
 
+            // ContainerManager (VZ on macOS, cloud-hypervisor on Linux)
+            Test("container stop idempotency", testContainerStopIdempotency),
+            Test("container manager", testContainerManagerCreate),
+            Test("container manager snapshot", testContainerManagerCreateFromSnapshot),
+            Test("container reuse", testContainerReuse),
+            Test("container /dev/console", testContainerDevConsole),
+
             // Capabilities
             Test("container capabilities sys admin", testCapabilitiesSysAdmin),
             Test("container capabilities net admin", testCapabilitiesNetAdmin),
@@ -632,6 +639,7 @@ struct IntegrationSuite: AsyncParsableCommand {
             Test("pod container hostname", testPodContainerHostname),
             Test("pod container hostname defaults to container id", testPodContainerHostnameDefaultsToContainerID),
             Test("pod stop container idempotency", testPodStopContainerIdempotency),
+            Test("pod stop idempotency", testPodStopIdempotency),
             Test("pod list containers", testPodListContainers),
             Test("pod container statistics", testPodContainerStatistics),
             Test("pod memory events OOM kill", testPodMemoryEventsOOMKill),
@@ -715,12 +723,6 @@ struct IntegrationSuite: AsyncParsableCommand {
         #if os(macOS)
         let macOSOnlyTests: [Test] =
             [
-                // ContainerManager-based tests (ContainerManager is macOS-only)
-                Test("container stop idempotency", testContainerStopIdempotency),
-                Test("container manager", testContainerManagerCreate),
-                Test("container manager snapshot", testContainerManagerCreateFromSnapshot),
-                Test("container reuse", testContainerReuse),
-                Test("container /dev/console", testContainerDevConsole),
                 Test("container virtio graphics capability classification", testVirtioGPUCapabilityClassification),
                 Test("container virtio graphics device attachment", testContainerVirtioGraphicsDeviceAttachesVirtioGPU),
                 Test("container virtio graphics non-root render access", testContainerVirtioGraphicsDeviceAllowsNonRootRenderAccess),
@@ -761,6 +763,9 @@ struct IntegrationSuite: AsyncParsableCommand {
                 Test("pod shared disk image volume", testPodSharedDiskImageVolume),
                 Test("pod shared tmpfs volume", testPodSharedTmpfsVolume),
                 Test("pod attach volume duplicate name", testPodAttachVolumeDuplicateName),
+                Test("pod volume trim", testPodVolumeTrim),
+                Test("pod volume filesystem operation unknown volume", testPodVolumeFilesystemOperationUnknownVolume),
+                Test("pod volume filesystem operation tmpfs volume", testPodVolumeFilesystemOperationTmpfsVolume),
 
                 // cctl --block CLI wiring (spawns bin/cctl; skips if unbuilt).
                 // Keep every VM-backed case out of the concurrent lane so an

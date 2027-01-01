@@ -15,7 +15,7 @@
 //===----------------------------------------------------------------------===//
 
 import ContainerizationError
-import ContainerizationOCI
+import CoreOCI
 import Foundation
 
 package enum Cgroup2MissingFilePolicy: Sendable {

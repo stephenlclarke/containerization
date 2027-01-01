@@ -14,11 +14,10 @@
 // limitations under the License.
 //===----------------------------------------------------------------------===//
 
-import ContainerizationExtras
-import ContainerizationOS
+import CoreNetwork
 import Testing
 
-@testable import ContainerizationNetlink
+@testable import CoreNetlink
 
 struct NetlinkSessionTest {
     @Test func testCreateVethAndMovePeerToNamespace() throws {

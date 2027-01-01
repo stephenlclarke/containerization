@@ -1,5 +1,5 @@
 //===----------------------------------------------------------------------===//
-// Copyright © 2026 Apple Inc. and the Containerization project authors.
+// Copyright © 2026-2027 Apple Inc. and the Containerization project authors.
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -14,6 +14,8 @@
 // limitations under the License.
 //===----------------------------------------------------------------------===//
 
+import Containerization
+import ContainerizationExtras
 import ContainerizationOCI
 import Foundation
 import Testing
@@ -24,6 +26,35 @@ import Testing
 /// Trailing arguments replace CMD but are appended to ENTRYPOINT
 @Suite("cctl run command resolution")
 struct RunArgumentsTests {
+    #if os(Linux)
+    @Test func linuxRunAppliesGuestConfigurationBeforeBoot() throws {
+        let run = try Application.Run.parse([
+            "--kernel", "/tmp/kernel", "--initfs", "/tmp/initfs", "--init", "--id", "alpha", "--cpus", "3",
+            "--memory", "128", "--ns", "192.0.2.1", "--mount", "/tmp:/mnt", "--oci-runtime-path", "/sbin/runc",
+        ])
+        var config = LinuxContainer.Configuration()
+        config.interfaces = [NATInterface(ipv4Address: try CIDRv4("192.0.2.2/24"))]
+        try run.configure(&config, processArguments: ["echo", "hello"], hostTerminal: nil, seccompSelection: .unconfined)
+        #expect(config.useInit)
+        #expect(config.cpus == 3)
+        #expect(config.memoryInBytes == 128 * 1024 * 1024)
+        #expect(config.process.arguments == ["echo", "hello"])
+        #expect(config.ociRuntimePath == "/sbin/runc")
+        #expect(config.mounts.last?.destination == "/mnt")
+        #expect(config.hosts?.entries.last?.hostnames == ["alpha"])
+        #expect(config.dns?.nameservers == ["192.0.2.1"])
+    }
+
+    @Test func linuxRunRefusesIncompleteMount() throws {
+        let run = try Application.Run.parse(["--kernel", "vmlinux", "--initfs", "initfs", "--mount", "/missing-destination"])
+        var config = LinuxContainer.Configuration()
+        let originalMounts = config.mounts.map { $0.destination }
+        #expect(throws: (any Error).self) {
+            try run.configure(&config, processArguments: ["true"], hostTerminal: nil, seccompSelection: .unconfined)
+        }
+        #expect(config.mounts.map { $0.destination } == originalMounts)
+    }
+    #endif
 
     /// One scenario. A nil `expected` means the resolution must fail.
     struct Case: Sendable, CustomTestStringConvertible {

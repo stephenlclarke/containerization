@@ -1,4 +1,4 @@
-# Copyright © 2025-2026 Apple Inc. and the Containerization project authors.
+# Copyright © 2025-2027 Apple Inc. and the Containerization project authors.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -38,18 +38,18 @@ protoc-gen-swift:
 .PHONY: protos
 protos: $(PROTOC) protoc-gen-swift
 	@echo Generating protocol buffers source code...
-	@$(PROTOC) Sources/Containerization/SandboxContext/SandboxContext.proto \
+	@$(PROTOC) ContainerizationCore/Sources/CoreSandboxContext/SandboxContext.proto \
 		--plugin=protoc-gen-grpc-swift=$(BUILD_BIN_DIR)/protoc-gen-grpc-swift-2 \
 		--plugin=protoc-gen-swift=$(BUILD_BIN_DIR)/protoc-gen-swift \
-		--proto_path=Sources/Containerization/SandboxContext \
-		--grpc-swift_out="Sources/Containerization/SandboxContext" \
+		--proto_path=ContainerizationCore/Sources/CoreSandboxContext \
+		--grpc-swift_out="ContainerizationCore/Sources/CoreSandboxContext" \
 		--grpc-swift_opt=Visibility=Public \
-		--swift_out="Sources/Containerization/SandboxContext" \
+		--swift_out="ContainerizationCore/Sources/CoreSandboxContext" \
 		--swift_opt=Visibility=Public \
 		-I.
 	@for file in \
-		Sources/Containerization/SandboxContext/SandboxContext.pb.swift \
-		Sources/Containerization/SandboxContext/SandboxContext.grpc.swift; do \
+		ContainerizationCore/Sources/CoreSandboxContext/SandboxContext.pb.swift \
+		ContainerizationCore/Sources/CoreSandboxContext/SandboxContext.grpc.swift; do \
 		if [ -s "$$file" ] && [ -n "$$(tail -c 1 "$$file")" ]; then \
 			printf '\n' >> "$$file"; \
 		fi; \

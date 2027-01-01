@@ -1968,8 +1968,14 @@ extension LinuxPod {
     }
 
     /// Stop the pod's VM and all containers.
+    ///
+    /// Stopping a pod with nothing running (already stopped, or never
+    /// created) is a no-op. A pod in the errored state throws its error.
     public func stop() async throws {
         try await self.state.withLock { state in
+            if case .initialized = state.phase {
+                return
+            }
             let createdState = try state.phase.createdState("stop")
 
             guard !state.containers.values.contains(where: { $0.state == .starting }) else {
@@ -2327,7 +2333,7 @@ extension LinuxPod {
 
     // Perform filesystem operations in a container.
     public func filesystemOperation(_ containerID: String, operation: FilesystemOperation, path: String) async throws {
-        try await self.state.withLock { state in
+        let vm = try await self.state.withLock { state in
             let createdState = try state.phase.createdState("filesystemOperation")
 
             guard let container = state.containers[containerID] else {
@@ -2336,7 +2342,6 @@ extension LinuxPod {
                     message: "container \(containerID) not found in pod"
                 )
             }
-
             guard container.state == .started else {
                 throw ContainerizationError(
                     .invalidState,
@@ -2344,12 +2349,49 @@ extension LinuxPod {
                 )
             }
 
-            try await createdState.vm.withAgent { agent in
-                guard let vminitd = agent as? Vminitd else {
-                    throw ContainerizationError(.unsupported, message: "filesystemOperation requires Vminitd agent")
-                }
-                try await vminitd.filesystemOperation(operation: operation, path: path, containerID: containerID)
+            return createdState.vm
+        }
+
+        try await vm.withAgent { agent in
+            guard let vminitd = agent as? Vminitd else {
+                throw ContainerizationError(.unsupported, message: "filesystemOperation requires Vminitd agent")
             }
+            try await vminitd.filesystemOperation(operation: operation, path: path, containerID: containerID)
+        }
+    }
+
+    /// Perform a filesystem operation on the pod volume `volumeName` at its mount point in the guest.
+    public func filesystemOperation(volume volumeName: String, operation: FilesystemOperation) async throws {
+        let vm = try await self.state.withLock { state in
+            let createdState = try state.phase.createdState("filesystemOperation")
+            var volume = self.config.volumes.first { $0.name == volumeName }
+            if volume == nil {
+                volume = state.attachedVolumes.first { $0.name == volumeName }
+            }
+            guard let volume else {
+                throw ContainerizationError(
+                    .notFound,
+                    message: "pod volume \"\(volumeName)\" not found"
+                )
+            }
+
+            switch volume.source {
+            case .diskImage, .nbd:
+                break
+            case .tmpfs, .virtiofs:
+                throw ContainerizationError(
+                    .unsupported,
+                    message: "filesystem operations are not supported on tmpfs or virtiofs volumes"
+                )
+            }
+            return createdState.vm
+        }
+
+        try await vm.withAgent { agent in
+            guard let vminitd = agent as? Vminitd else {
+                throw ContainerizationError(.unsupported, message: "filesystemOperation requires Vminitd agent")
+            }
+            try await vminitd.filesystemOperation(operation: operation, path: Self.guestVolumePath(volumeName))
         }
     }
 

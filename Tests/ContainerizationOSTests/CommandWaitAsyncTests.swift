@@ -1,5 +1,5 @@
 //===----------------------------------------------------------------------===//
-// Copyright © 2026 Apple Inc. and the Containerization project authors.
+// Copyright © 2026-2027 Apple Inc. and the Containerization project authors.
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -21,19 +21,28 @@ import Testing
 
 @Suite("Command waitAsync tests")
 final class CommandWaitAsyncTests {
-    private static var hostedStressTestsEnabled: Bool {
+    private static var stressTestsEnabled: Bool {
         let process = ProcessInfo.processInfo
         let pauseFile = FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent(".config/container-stack/pause-host-tests")
-        return process.environment["GITHUB_ACTIONS"] == "true"
-            && process.environment["RUNNER_ENVIRONMENT"] == "github-hosted"
-            && !FileManager.default.fileExists(atPath: pauseFile.path)
+        let runner = process.environment["RUNNER_ENVIRONMENT"]
+        let dedicatedMac =
+            runner == "self-hosted"
+            && process.environment["RUNNER_NAME"] == "containerization-mbp"
+            && process.environment["GITHUB_REPOSITORY"] == "stephenlclarke/containerization"
+            && process.environment["RUNNER_OS"] == "macOS"
+        guard !FileManager.default.fileExists(atPath: pauseFile.path) else { return false }
+        if process.environment["GITHUB_ACTIONS"] == "true" {
+            return runner == "github-hosted" || dedicatedMac
+        }
+        // Local qualification runs this case separately, before the remaining test suites.
+        return process.environment["CONTAINERIZATION_RUN_SCHEDULER_STRESS"] == "1"
     }
 
     /// Parks `waitAsync` on far more children than there are CPUs; the Swift
     /// cooperative pool must keep scheduling. The blocking `wait4` variant
     /// held a pool thread per child and starved it.
-    @Test(.enabled(if: hostedStressTestsEnabled))
+    @Test(.enabled(if: stressTestsEnabled))
     func poolStaysResponsiveWithManyWaiters() async throws {
         let childCount = max(50, 4 * ProcessInfo.processInfo.processorCount)
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -44,11 +53,13 @@ final class CommandWaitAsyncTests {
         var launchError: (any Error)?
         do {
             for _ in 0..<childCount {
-                let command = Command("/bin/sh", arguments: [
-                    "-c",
-                    #"i=0; while [ "$i" -lt 30 ]; do [ -f "$1" ] && exit 0; sleep 1; i=$((i+1)); done; exit 124"#,
-                    "wait-fixture", release.path,
-                ])
+                let command = Command(
+                    "/bin/sh",
+                    arguments: [
+                        "-c",
+                        #"i=0; while [ "$i" -lt 30 ]; do [ -f "$1" ] && exit 0; sleep 1; i=$((i+1)); done; exit 124"#,
+                        "wait-fixture", release.path,
+                    ])
                 try command.start()
                 commands.append(command)
             }

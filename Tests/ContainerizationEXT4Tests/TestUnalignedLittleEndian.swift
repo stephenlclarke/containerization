@@ -1,5 +1,5 @@
 //===----------------------------------------------------------------------===//
-// Copyright © 2026 Apple Inc. and the Containerization project authors.
+// Copyright © 2026-2027 Apple Inc. and the Containerization project authors.
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -34,12 +34,9 @@ struct UnalignedLittleEndianTests {
         let expected32: UInt32 = reverse ? 0x0102_0304 : 0x0403_0201
         let expected16: UInt16 = reverse ? 0x0102 : 0x0201
         #expect(input.loadLittleEndian(as: UInt64.self, byteOrder: byteOrder) == UInt64(littleEndian: expected64))
-        #expect(
-            UnsafeRawBufferPointer(rebasing: input.prefix(4)).loadLittleEndian(as: UInt32.self, byteOrder: byteOrder)
-                == UInt32(littleEndian: expected32))
-        #expect(
-            UnsafeRawBufferPointer(rebasing: input.prefix(2)).loadLittleEndian(as: UInt16.self, byteOrder: byteOrder)
-                == UInt16(littleEndian: expected16))
+        // Read from the full buffer so trailing bytes cannot affect a narrower load.
+        #expect(input.loadLittleEndian(as: UInt32.self, byteOrder: byteOrder) == UInt32(littleEndian: expected32))
+        #expect(input.loadLittleEndian(as: UInt16.self, byteOrder: byteOrder) == UInt16(littleEndian: expected16))
     }
 
     @Test(arguments: 0..<8)

@@ -1,5 +1,5 @@
 //===----------------------------------------------------------------------===//
-// Copyright © 2026 Apple Inc. and the Containerization project authors.
+// Copyright © 2026-2027 Apple Inc. and the Containerization project authors.
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -14,9 +14,6 @@
 // limitations under the License.
 //===----------------------------------------------------------------------===//
 
-#if os(macOS)
-
-import Containerization
 import ContainerizationArchive
 import ContainerizationEXT4
 import ContainerizationError
@@ -49,8 +46,55 @@ private struct NilGatewayNetwork: Network {
     mutating func releaseInterface(_ id: String) throws {}
 }
 
+/// A VMM that cannot boot. `ContainerManager.create` only builds a
+/// `LinuxContainer`, so nothing here is ever called.
+private struct UnbootableVirtualMachineManager: VirtualMachineManager {
+    func create(config: some VMCreationConfig) async throws -> any VirtualMachineInstance {
+        throw ContainerizationError(.unsupported, message: "test VMM cannot boot")
+    }
+}
+
 @Suite
 struct ContainerManagerTests {
+    @Test func managerResolvesLocalGuestAndReusesExistingInitfs() async throws {
+        let root = FileManager.default.uniqueTemporaryDirectory(create: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let kernel = Kernel(path: root.appendingPathComponent("kernel"), platform: .linuxHost)
+        let disk = root.appendingPathComponent("initfs.ext4")
+        let mount = Mount.block(format: "ext4", source: disk.path, destination: "/", options: ["ro"])
+        #if os(Linux)
+        let paths = ContainerManager.HypervisorPaths(
+            chBinary: URL(fileURLWithPath: "/bin/true"), virtiofsdBinary: URL(fileURLWithPath: "/bin/false"),
+            runtimeRoot: root.appendingPathComponent("runtime"))
+        let first = try ContainerManager(kernel: kernel, initfs: mount, root: root, paths: paths)
+        #else
+        let first = try ContainerManager(kernel: kernel, initfs: mount, root: root)
+        #endif
+        #expect(first.imageStore.path == root)
+        let archive = root.appendingPathComponent("init.tar.gz")
+        let writer = try ArchiveWriter(format: .pax, filter: .gzip, file: archive)
+        let entry = WriteEntry()
+        entry.path = "init"
+        entry.fileType = .regular
+        entry.permissions = 0o755
+        entry.size = 4
+        try writer.writeEntry(entry: entry, data: Data("init".utf8))
+        try writer.finishEncoding()
+        let reference = "test.local/guest:manager"
+        _ = try await InitImage.create(
+            reference: reference, rootfs: archive, platform: SystemPlatform.linuxHost.ociPlatform(),
+            imageStore: first.imageStore, contentStore: first.imageStore.contentStore)
+        for _ in 0..<2 {
+            #if os(Linux)
+            let manager = try await ContainerManager(kernel: kernel, initfsReference: reference, root: root, paths: paths)
+            #else
+            let manager = try await ContainerManager(kernel: kernel, initfsReference: reference, root: root)
+            #endif
+            #expect(manager.imageStore.path == root)
+            #expect(FileManager.default.fileExists(atPath: disk.path))
+        }
+    }
+
     @Test(arguments: ["", ".", "..", "../outside", "/tmp/outside", "nested/path"])
     func containerPathRejectsUnsafeIdentifiers(_ id: String) {
         #expect(throws: Error.self) {
@@ -69,17 +113,8 @@ struct ContainerManagerTests {
         let root = fm.uniqueTemporaryDirectory(create: true)
         defer { try? fm.removeItem(at: root) }
 
-        let kernelPath = root.appendingPathComponent("vmlinux")
-        fm.createFile(atPath: kernelPath.path, contents: Data(), attributes: nil)
-        let initfsPath = root.appendingPathComponent("initfs.ext4")
-        fm.createFile(atPath: initfsPath.path, contents: Data(), attributes: nil)
-
-        let kernel = Kernel(path: kernelPath, platform: .linuxArm)
-        let initfs = Mount.block(format: "ext4", source: initfsPath.path, destination: "/")
-
         var manager = try ContainerManager(
-            kernel: kernel,
-            initfs: initfs,
+            vmm: UnbootableVirtualMachineManager(),
             root: root,
             network: NilGatewayNetwork(ipv6Only: ipv6Only)
         )
@@ -96,7 +131,7 @@ struct ContainerManagerTests {
         let image = images.first!
 
         let rootfsPath = root.appendingPathComponent("rootfs.ext4")
-        fm.createFile(atPath: rootfsPath.path, contents: Data(), attributes: nil)
+        _ = fm.createFile(atPath: rootfsPath.path, contents: Data(), attributes: nil)
         let rootfs = Mount.block(format: "ext4", source: rootfsPath.path, destination: "/")
 
         do {
@@ -115,19 +150,10 @@ struct ContainerManagerTests {
         let root = fm.uniqueTemporaryDirectory(create: true)
         defer { try? fm.removeItem(at: root) }
 
-        let kernelPath = root.appendingPathComponent("vmlinux")
-        fm.createFile(atPath: kernelPath.path, contents: Data(), attributes: nil)
-        let initfsPath = root.appendingPathComponent("initfs.ext4")
-        fm.createFile(atPath: initfsPath.path, contents: Data(), attributes: nil)
-
-        let kernel = Kernel(path: kernelPath, platform: .linuxArm)
-        let initfs = Mount.block(format: "ext4", source: initfsPath.path, destination: "/")
-
         // Use NilGatewayNetwork — with networking: true this would throw invalidState,
         // but with networking: false the network's createInterface() is never called.
         var manager = try ContainerManager(
-            kernel: kernel,
-            initfs: initfs,
+            vmm: UnbootableVirtualMachineManager(),
             root: root,
             network: NilGatewayNetwork(ipv6Only: false)
         )
@@ -144,7 +170,7 @@ struct ContainerManagerTests {
         let image = images.first!
 
         let rootfsPath = root.appendingPathComponent("rootfs.ext4")
-        fm.createFile(atPath: rootfsPath.path, contents: Data(), attributes: nil)
+        _ = fm.createFile(atPath: rootfsPath.path, contents: Data(), attributes: nil)
         let rootfs = Mount.block(format: "ext4", source: rootfsPath.path, destination: "/")
 
         // With networking: false, NilGatewayNetwork.createInterface() is never called,
@@ -172,21 +198,87 @@ struct ContainerManagerTests {
         #expect(closureWasCalled, "configuration closure must be invoked to validate interfaces")
     }
 
+    @Test func testCreateFromRootfsAddsAnEmptyWritableLayerInTheContainerDirectory() async throws {
+        let fm = FileManager.default
+        let root = fm.uniqueTemporaryDirectory(create: true)
+        defer { try? fm.removeItem(at: root) }
+
+        var manager = try ContainerManager(vmm: UnbootableVirtualMachineManager(), root: root, network: NilGatewayNetwork(ipv6Only: false))
+
+        let tempDir = fm.uniqueTemporaryDirectory()
+        defer { try? fm.removeItem(at: tempDir) }
+
+        let tarPath = try #require(Foundation.Bundle.module.url(forResource: "scratch", withExtension: "tar"))
+        let reader = try ArchiveReader(format: .pax, filter: .none, file: tarPath)
+        let rejectedPaths = try reader.extractContents(to: tempDir)
+        #expect(rejectedPaths.isEmpty)
+
+        let images = try await manager.imageStore.load(from: tempDir)
+        let image = try #require(images.first)
+
+        // Stands in for a root filesystem outside the container's directory, such as an NBD export.
+        let rootfsPath = root.appendingPathComponent("shared.ext4")
+        _ = fm.createFile(atPath: rootfsPath.path, contents: Data(), attributes: nil)
+        let rootfs = Mount.block(format: "ext4", source: rootfsPath.path, destination: "/")
+
+        let container = try await manager.create(
+            "rootfs-writable",
+            image: image,
+            rootfs: rootfs,
+            writableLayerSizeInBytes: 16.mib(),
+            networking: false
+        ) { _ in }
+
+        let directory = root.appendingPathComponent("containers").appendingPathComponent("rootfs-writable")
+        let writableLayer = try #require(container.writableLayer)
+        #expect(container.rootfs.source == rootfsPath.path)
+        #expect(writableLayer.source == directory.appendingPathComponent("writable.ext4").absolutePath())
+        #expect(try !EXT4.EXT4Reader(blockDevice: FilePath(writableLayer.source)).exists(FilePath("/file")))
+
+        // A failed create removes the container's directory, so the ID can be used again. With
+        // networking, NilGatewayNetwork makes the create fail after the directory exists.
+        await #expect(throws: ContainerizationError.self) {
+            _ = try await manager.create("rootfs-failed", image: image, rootfs: rootfs, writableLayerSizeInBytes: 16.mib()) { _ in }
+        }
+        #expect(!fm.fileExists(atPath: root.appendingPathComponent("containers").appendingPathComponent("rootfs-failed").path))
+    }
+
+    @Test func testFailedCreateFromRootfsMountRemovesTheContainerDirectory() async throws {
+        let fm = FileManager.default
+        let root = fm.uniqueTemporaryDirectory(create: true)
+        defer { try? fm.removeItem(at: root) }
+
+        var manager = try ContainerManager(vmm: UnbootableVirtualMachineManager(), root: root, network: NilGatewayNetwork(ipv6Only: false))
+
+        let tempDir = fm.uniqueTemporaryDirectory()
+        defer { try? fm.removeItem(at: tempDir) }
+
+        let tarPath = try #require(Foundation.Bundle.module.url(forResource: "scratch", withExtension: "tar"))
+        let reader = try ArchiveReader(format: .pax, filter: .none, file: tarPath)
+        let rejectedPaths = try reader.extractContents(to: tempDir)
+        #expect(rejectedPaths.isEmpty)
+
+        let images = try await manager.imageStore.load(from: tempDir)
+        let image = try #require(images.first)
+
+        let rootfsPath = root.appendingPathComponent("shared.ext4")
+        _ = fm.createFile(atPath: rootfsPath.path, contents: Data(), attributes: nil)
+        let rootfs = Mount.block(format: "ext4", source: rootfsPath.path, destination: "/")
+
+        // NilGatewayNetwork makes the create fail inside the configuration closure.
+        await #expect(throws: ContainerizationError.self) {
+            _ = try await manager.create("rootfs-mount-failed", image: image, rootfs: rootfs) { _ in }
+        }
+        #expect(!fm.fileExists(atPath: root.appendingPathComponent("containers").appendingPathComponent("rootfs-mount-failed").path))
+    }
+
     @Test func testCreateFromSnapshotClonesTheSnapshotIntoTheContainerDirectory() async throws {
         let fm = FileManager.default
         let root = fm.uniqueTemporaryDirectory(create: true)
         defer { try? fm.removeItem(at: root) }
 
-        let kernelPath = root.appendingPathComponent("vmlinux")
-        fm.createFile(atPath: kernelPath.path, contents: Data(), attributes: nil)
-        let initfsPath = root.appendingPathComponent("initfs.ext4")
-        fm.createFile(atPath: initfsPath.path, contents: Data(), attributes: nil)
-
-        let kernel = Kernel(path: kernelPath, platform: .linuxArm)
-        let initfs = Mount.block(format: "ext4", source: initfsPath.path, destination: "/")
-
         let snapshots = try SnapshotManager(path: root.appendingPathComponent("snapshots"), capacityInBytes: 16.mib())
-        var manager = try ContainerManager(kernel: kernel, initfs: initfs, root: root, snapshots: snapshots)
+        var manager = try ContainerManager(vmm: UnbootableVirtualMachineManager(), root: root, snapshots: snapshots)
 
         let tempDir = fm.uniqueTemporaryDirectory()
         defer { try? fm.removeItem(at: tempDir) }
@@ -229,5 +321,3 @@ struct ContainerManagerTests {
         #expect(fm.fileExists(atPath: second.rootfs.source))
     }
 }
-
-#endif

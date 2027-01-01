@@ -1,5 +1,5 @@
 //===----------------------------------------------------------------------===//
-// Copyright © 2025-2026 Apple Inc. and the Containerization project authors.
+// Copyright © 2025-2027 Apple Inc. and the Containerization project authors.
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -158,8 +158,8 @@ extension Application {
         @Flag(name: .long, help: "Make rootfs readonly")
         var readOnly: Bool = false
 
-        @Flag(name: .long, help: "Run with an init process for signal forwarding and zombie reaping")
-        var `init`: Bool = false
+        @Flag(name: .customLong("init"), help: "Run with an init process for signal forwarding and zombie reaping")
+        var useInit: Bool = false
 
         @Flag(name: .customLong("graphics-device"), help: "Attach a virtio-gpu device")
         var graphicsDevice: Bool = false
@@ -313,7 +313,7 @@ extension Application {
                     config.process.capabilities = caps
                 }
 
-                config.useInit = self.`init`
+                config.useInit = self.useInit
                 config.graphics =
                     self.graphicsOutput
                     ? .display()
@@ -466,8 +466,8 @@ extension Application {
         @Flag(name: .long, help: "Make rootfs readonly")
         var readOnly: Bool = false
 
-        @Flag(name: .long, help: "Run with an init process for signal forwarding and zombie reaping")
-        var `init`: Bool = false
+        @Flag(name: .customLong("init"), help: "Run with an init process for signal forwarding and zombie reaping")
+        var useInit: Bool = false
 
         @Option(
             name: [.customLong("kernel"), .customShort("k")],
@@ -567,23 +567,73 @@ extension Application {
             try SeccompFlags.validate(seccomp: seccomp, profilePath: seccompProfile, ociRuntimePath: ociRuntimePath)
         }
 
+        func configure(
+            _ config: inout LinuxContainer.Configuration, processArguments: [String], hostTerminal: Terminal?,
+            seccompSelection: LinuxContainer.Configuration.SeccompProfile
+        ) throws {
+            config.cpus = self.cpus
+            config.memoryInBytes = self.memory.mib()
+            config.process.arguments = processArguments
+            config.process.workingDirectory = self.cwd
+            if let hostTerminal {
+                config.process.setTerminalIO(terminal: hostTerminal)
+            }
+            config.useInit = self.useInit
+
+            if let interface = config.interfaces.first {
+                var hosts = Hosts.default
+                for address in [interface.ipv4Address?.address.description, interface.ipv6Address?.address.description].compactMap({ $0 }) {
+                    hosts.entries.append(.init(ipAddress: address, hostnames: [self.id]))
+                }
+                config.hosts = hosts
+
+                // ContainerManager points DNS at the gateway; cctl prefers
+                // --ns, falling back to the host resolver.
+                let resolved =
+                    self.nameservers.isEmpty
+                    ? Self.readHostNameservers()
+                    : self.nameservers
+                config.dns = DNS(nameservers: resolved)
+            }
+
+            if let ociRuntimePath = self.ociRuntimePath {
+                config.ociRuntimePath = ociRuntimePath
+            }
+            config.seccompProfile = seccompSelection
+
+            for mount in self.mounts {
+                let paths = mount.split(separator: ":")
+                if paths.count != 2 {
+                    throw ContainerizationError(
+                        .invalidArgument,
+                        message: "incorrect mount format detected: \(mount)"
+                    )
+                }
+                config.mounts.append(
+                    Mount.share(source: String(paths[0]), destination: String(paths[1]))
+                )
+            }
+            config.mounts.append(contentsOf: self.blocks)
+
+            if !self.capAdd.isEmpty {
+                var caps = LinuxCapabilities.defaultOCICapabilities
+                for cap in self.capAdd {
+                    caps.bounding.append(cap)
+                    caps.effective.append(cap)
+                    caps.permitted.append(cap)
+                }
+                config.process.capabilities = caps
+            }
+        }
+
         func run() async throws {
             // Before the image pull: a bad path shouldn't cost a registry round
             // trip first.
             let seccompSelection = try SeccompFlags.resolve(seccomp: seccomp, profilePath: seccompProfile)
 
-            #if arch(arm64)
-            let kernelPlatform = SystemPlatform.linuxArm
-            #elseif arch(x86_64)
-            let kernelPlatform = SystemPlatform.linuxAmd
-            #else
-            #error("unsupported host architecture for `cctl run` (expected arm64 or x86_64)")
-            #endif
-            let imagePlatform = Platform.current
-
             let kernelObj = Kernel(
                 path: URL(fileURLWithPath: kernel),
-                platform: kernelPlatform
+                platform: .linuxHost
             )
 
             // Wire up the host TTY when there is one. `Terminal.current` walks
@@ -597,9 +647,6 @@ extension Application {
             defer { hostTerminal?.tryReset() }
             let sigwinchStream = AsyncSignalHandler.create(notify: [SIGWINCH])
 
-            // Pull the container image and unpack to a per-container ext4 (same
-            // shape as ContainerManager.unpack on macOS: reuse the existing
-            // rootfs.ext4 if it's already there, fresh-unpack otherwise).
             let imageStore = Application.imageStore
             let reference = try Reference.parse(imageReference)
             reference.normalize()
@@ -609,28 +656,6 @@ extension Application {
             }
             let image = try await imageStore.get(reference: normalizedRef, pull: true)
 
-            let containersRoot = Application.appRoot
-                .appendingPathComponent("containers")
-                .appendingPathComponent(id)
-            try FileManager.default.createDirectory(at: containersRoot, withIntermediateDirectories: true)
-            let rootfsPath = containersRoot.appendingPathComponent("rootfs.ext4")
-
-            var rootfsMount: Containerization.Mount
-            do {
-                let unpacker = EXT4Unpacker(capacityInBytes: fsSizeInMB.mib())
-                rootfsMount = try await unpacker.unpack(image, for: imagePlatform, at: rootfsPath)
-            } catch let err as ContainerizationError where err.code == .exists {
-                rootfsMount = .block(
-                    format: "ext4",
-                    source: rootfsPath.absolutePath(),
-                    destination: "/",
-                    options: []
-                )
-            }
-            if readOnly {
-                rootfsMount.options.append("ro")
-            }
-
             let initfsMount = Mount.block(
                 format: "ext4",
                 source: initfs,
@@ -638,42 +663,15 @@ extension Application {
                 options: ["ro"]
             )
 
-            let manager = try CHVirtualMachineManager(
-                kernel: kernelObj,
-                initialFilesystem: initfsMount,
-                chBinary: chBinary.map { URL(fileURLWithPath: $0) },
-                virtiofsdBinary: virtiofsdBinary.map { URL(fileURLWithPath: $0) },
-                logger: log
-            )
-
-            // Seed process config from the image (entrypoint, env, cwd, user),
-            // then layer user-provided overrides on top — same precedence as
-            // ContainerManager + macOS Run.
-            let imageConfig = try await image.config(for: imagePlatform).config
-            var processConfig = LinuxProcessConfiguration()
-            if let imageConfig {
-                processConfig = .init(from: imageConfig)
-            }
-            processConfig.arguments = try Application.resolveProcessArguments(
-                arguments: arguments,
-                entrypointOverride: entrypointOverride,
-                imageConfig: imageConfig,
-                imageReference: imageReference
-            )
-            processConfig.workingDirectory = cwd
-            if let hostTerminal {
-                processConfig.setTerminalIO(terminal: hostTerminal)
-            }
-
-            var interfaces: [any Interface] = []
-            var dnsConfig: DNS? = nil
-            var hostsConfig: Hosts? = nil
-
+            // Creates the bridge and its NAT rules if missing; `cctl bridge delete`
+            // tears them down. LinuxBridgedNetwork only owns the per-container TAP,
+            // which ContainerManager allocates and releases with the container.
+            var network: (any Network)? = nil
             if !noNetwork {
                 let subnetCIDR = try CIDRv4(subnet)
                 let gw = try bridgeGateway.map { try IPv4Address($0) }
 
-                let mgr = try BridgeManager.make(
+                let bridgeManager = try BridgeManager.make(
                     name: bridge,
                     subnet: subnetCIDR,
                     gateway: gw,
@@ -682,98 +680,50 @@ extension Application {
                     enableNAT: enableNAT,
                     logger: log
                 )
-                try mgr.create()
+                try bridgeManager.create()
 
-                var network = try LinuxBridgedNetwork(
+                network = try LinuxBridgedNetwork(
                     subnet: subnetCIDR,
                     gateway: gw,
                     bridge: bridge,
                     mtu: 1500
                 )
-                if let iface = try network.createInterface(id) {
-                    interfaces.append(iface)
-
-                    var h = Hosts.default
-                    if let ipv4Address = iface.ipv4Address {
-                        h.entries.append(
-                            .init(
-                                ipAddress: ipv4Address.address.description,
-                                hostnames: [id]
-                            ))
-                    }
-                    if let ipv6Address = iface.ipv6Address {
-                        h.entries.append(
-                            .init(
-                                ipAddress: ipv6Address.address.description,
-                                hostnames: [id]
-                            ))
-                    }
-                    hostsConfig = h
-
-                    let resolved =
-                        nameservers.isEmpty
-                        ? Self.readHostNameservers()
-                        : nameservers
-                    dnsConfig = DNS(nameservers: resolved)
-                }
             }
 
-            let cpusCount = cpus
-            let memoryBytes = memory.mib()
-            let networkInterfaces = interfaces
-            let useInit = self.`init`
-            let extraMounts = self.mounts
-            let extraBlocks = self.blocks
-            let extraCaps = self.capAdd
-            let runtimePath = self.ociRuntimePath
-            let dns = dnsConfig
-            let hosts = hostsConfig
-
-            let container = try LinuxContainer(
-                id,
-                rootfs: rootfsMount,
-                vmm: manager,
-                // Give the VM memory headroom for the guest kernel and vminitd.
-                vm: VMResources(cpus: cpusCount, memoryInBytes: memoryBytes + VMResources.guestMemoryOverhead),
+            var manager = try ContainerManager(
+                kernel: kernelObj,
+                initfs: initfsMount,
+                imageStore: imageStore,
+                network: network,
+                paths: .init(
+                    chBinary: chBinary.map { URL(fileURLWithPath: $0) },
+                    virtiofsdBinary: virtiofsdBinary.map { URL(fileURLWithPath: $0) }
+                ),
                 logger: log
+            )
+
+            let imageConfig = try await image.config(for: Platform.current).config
+            let processArguments = try Application.resolveProcessArguments(
+                arguments: arguments,
+                entrypointOverride: entrypointOverride,
+                imageConfig: imageConfig,
+                imageReference: imageReference
+            )
+
+            let container = try await manager.create(
+                id,
+                image: image,
+                rootfsSizeInBytes: fsSizeInMB.mib(),
+                readOnly: readOnly,
+                networking: !noNetwork,
+                // Give the VM memory headroom for the guest kernel and vminitd.
+                vm: VMResources(cpus: cpus, memoryInBytes: memory.mib() + VMResources.guestMemoryOverhead)
             ) { config in
-                config.process = processConfig
-                config.cpus = cpusCount
-                config.memoryInBytes = memoryBytes
-                config.interfaces = networkInterfaces
-                config.useInit = useInit
-                if let dns { config.dns = dns }
-                if let hosts { config.hosts = hosts }
+                try configure(&config, processArguments: processArguments, hostTerminal: hostTerminal, seccompSelection: seccompSelection)
+            }
 
-                for mount in extraMounts {
-                    let paths = mount.split(separator: ":")
-                    if paths.count != 2 {
-                        throw ContainerizationError(
-                            .invalidArgument,
-                            message: "incorrect mount format detected: \(mount)"
-                        )
-                    }
-                    config.mounts.append(
-                        Mount.share(source: String(paths[0]), destination: String(paths[1]))
-                    )
-                }
-
-                if let runtimePath {
-                    config.ociRuntimePath = runtimePath
-                }
-                config.seccompProfile = seccompSelection
-
-                config.mounts.append(contentsOf: extraBlocks)
-
-                if !extraCaps.isEmpty {
-                    var caps = LinuxCapabilities.defaultOCICapabilities
-                    for cap in extraCaps {
-                        caps.bounding.append(cap)
-                        caps.effective.append(cap)
-                        caps.permitted.append(cap)
-                    }
-                    config.process.capabilities = caps
-                }
+            defer {
+                try? manager.delete(id)
             }
 
             try await container.create()

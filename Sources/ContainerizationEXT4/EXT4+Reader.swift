@@ -1,5 +1,5 @@
 //===----------------------------------------------------------------------===//
-// Copyright © 2025-2026 Apple Inc. and the Containerization project authors.
+// Copyright © 2025-2027 Apple Inc. and the Containerization project authors.
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -53,13 +53,26 @@ extension EXT4 {
             try handle.seek(toOffset: EXT4.SuperBlockOffset)
 
             let superBlockSize = MemoryLayout<EXT4.SuperBlock>.size
-            guard let data = try? self.handle.read(upToCount: superBlockSize) else {
+            // A truncated image can return fewer bytes than requested. `loadLittleEndian` doesn't check the length.
+            guard let data = try? self.handle.read(upToCount: superBlockSize), data.count == superBlockSize else {
                 throw EXT4.Error.couldNotReadSuperBlock(blockDevice.description, EXT4.SuperBlockOffset, superBlockSize)
             }
             let sb = data.withUnsafeBytes { ptr in
                 ptr.loadLittleEndian(as: EXT4.SuperBlock.self)
             }
             guard sb.magic == EXT4.SuperBlockMagic else {
+                throw EXT4.Error.invalidSuperBlock
+            }
+            // The image is written by the guest, so it is untrusted. `readInode` divides by this value.
+            guard sb.inodesPerGroup != 0 else {
+                throw EXT4.Error.invalidSuperBlock
+            }
+            // The block size is `1024 << logBlockSize`, and ext4 allows at most 64 KiB. The inode size must be a power of
+            // two between 128 bytes and one block.
+            guard sb.logBlockSize <= 6 else {
+                throw EXT4.Error.invalidSuperBlock
+            }
+            guard sb.inodeSize >= 128, sb.inodeSize.nonzeroBitCount == 1, UInt32(sb.inodeSize) <= sb.blockSize else {
                 throw EXT4.Error.invalidSuperBlock
             }
             self._superBlock = sb
@@ -120,7 +133,9 @@ extension EXT4 {
             let bs = self.blockSize
             let offset = bs + UInt64(number) * UInt64(self.groupDescriptorSize)
             try self.handle.seek(toOffset: offset)
-            guard let data = try? self.handle.read(upToCount: MemoryLayout<EXT4.GroupDescriptor>.size) else {
+            guard let data = try? self.handle.read(upToCount: MemoryLayout<EXT4.GroupDescriptor>.size),
+                data.count == MemoryLayout<EXT4.GroupDescriptor>.size
+            else {
                 throw EXT4.Error.couldNotReadGroup(number)
             }
             let gd = data.withUnsafeBytes { ptr in
@@ -138,7 +153,9 @@ extension EXT4 {
 
             let inodeOffset: UInt64 = inodeTableStart + numberInGroup * UInt64(_superBlock.inodeSize)
             try self.handle.seek(toOffset: inodeOffset)
-            guard let inodeData = try self.handle.read(upToCount: MemoryLayout<EXT4.Inode>.size) else {
+            guard let inodeData = try self.handle.read(upToCount: MemoryLayout<EXT4.Inode>.size),
+                inodeData.count == MemoryLayout<EXT4.Inode>.size
+            else {
                 throw EXT4.Error.couldNotReadInode(number)
             }
             let inode = inodeData.withUnsafeBytes { ptr in
@@ -153,10 +170,10 @@ extension EXT4 {
             for (start, end) in extents {
                 try self.seek(block: start)
                 for i in 0..<(end - start) {
-                    guard let dirEntryBlock = try self.handle.read(upToCount: Int(self.blockSize)) else {
+                    guard let dirEntryBlock = try self.handle.read(upToCount: Int(self.blockSize)), dirEntryBlock.count == Int(self.blockSize) else {
                         throw EXT4.Error.couldNotReadBlock(start + i)
                     }
-                    let childEntries = try getDirEntries(dirTree: dirEntryBlock)
+                    let childEntries = try getDirEntries(dirTree: dirEntryBlock, block: start + i)
                     children.append(contentsOf: childEntries)
                 }
             }
@@ -165,7 +182,8 @@ extension EXT4 {
             }
         }
 
-        internal func getDirEntries(dirTree: Data) throws -> [(String, InodeNumber)] {
+        /// Parse a complete disk block strictly. When inspecting a byte fragment, return only its valid prefix.
+        internal func getDirEntries(dirTree: Data, block: UInt32? = nil) throws -> [(String, InodeNumber)] {
             var children: [(String, InodeNumber)] = []
             var offset = 0
             let entrySize = MemoryLayout<DirectoryEntry>.size
@@ -174,12 +192,14 @@ extension EXT4 {
                 // tail of the block. Stop before reading a fixed-size header that
                 // would run past the buffer and trap in `subdata`.
                 guard offset + entrySize <= dirTree.count else {
+                    if let block { throw EXT4.Error.couldNotReadBlock(block) }
                     break
                 }
                 let dirEntry = dirTree.subdata(in: offset..<offset + entrySize).withUnsafeBytes {
                     $0.loadLittleEndian(as: DirectoryEntry.self)
                 }
-                guard dirEntry.recordLength >= entrySize else {
+                guard dirEntry.recordLength >= entrySize, Int(dirEntry.recordLength) <= dirTree.count - offset else {
+                    if let block { throw EXT4.Error.couldNotReadBlock(block) }
                     break
                 }
                 if dirEntry.inode == 0 {
@@ -194,6 +214,7 @@ extension EXT4 {
                 guard Int(dirEntry.recordLength) >= entrySize + nameLength,
                     nameStart + nameLength <= dirTree.count
                 else {
+                    if let block { throw EXT4.Error.couldNotReadBlock(block) }
                     break
                 }
                 let nameData = dirTree.subdata(in: nameStart..<nameStart + nameLength)
@@ -204,6 +225,26 @@ extension EXT4 {
             return children.sorted { a, b in
                 a.0 < b.0
             }
+        }
+
+        /// Throws if a header claims more entries than fit in the `available` bytes that follow it.
+        ///
+        /// The header comes from an image written by the guest, so its entry count is untrusted.
+        private static func validateEntryCount(_ count: UInt16, entrySize: Int, available: Int) throws {
+            guard Int(count) <= available / entrySize else {
+                throw Error.invalidExtents
+            }
+        }
+
+        /// Returns the block range of an extent leaf, or throws if the range doesn't fit in a block number.
+        ///
+        /// The leaf comes from an image written by the guest, so its start and length are untrusted.
+        private static func extent(of leaf: ExtentLeaf) throws -> (start: UInt32, end: UInt32) {
+            let (end, overflow) = leaf.startLow.addingReportingOverflow(UInt32(leaf.length))
+            guard !overflow else {
+                throw Error.invalidExtents
+            }
+            return (leaf.startLow, end)
         }
 
         func getExtents(inode: InodeNumber) throws -> [(start: UInt32, end: UInt32)]? {
@@ -240,6 +281,7 @@ extension EXT4 {
             switch header.depth {
             case 0:
                 // When depth is 0 the extent header is followed by extent leaves
+                try Self.validateEntryCount(header.entries, entrySize: extentLeafSize, available: inodeBlock.count - offset)
                 for _ in 0..<header.entries {
                     guard offset + extentLeafSize <= inodeBlock.count else {
                         throw Error.invalidExtents
@@ -247,11 +289,12 @@ extension EXT4 {
                     let leaf = inodeBlock.subdata(in: offset..<offset + extentLeafSize).withUnsafeBytes {
                         $0.loadLittleEndian(as: ExtentLeaf.self)
                     }
-                    extents.append((leaf.startLow, leaf.startLow + UInt32(leaf.length)))
+                    extents.append(try Self.extent(of: leaf))
                     offset += extentLeafSize
                 }
             case 1:
                 // When depth is 1 the extent header is followed by extent indices which point to leaves
+                try Self.validateEntryCount(header.entries, entrySize: extentIndexSize, available: inodeBlock.count - offset)
                 for _ in 0..<header.entries {
                     guard offset + extentIndexSize <= inodeBlock.count else {
                         throw Error.invalidExtents
@@ -274,6 +317,7 @@ extension EXT4 {
                         throw Error.invalidExtents
                     }
                     blockOffset += extentHeaderSize
+                    try Self.validateEntryCount(leafHeader.entries, entrySize: extentLeafSize, available: block.count - blockOffset)
                     for _ in 0..<leafHeader.entries {
                         guard blockOffset + extentLeafSize <= block.count else {
                             throw Error.invalidExtents
@@ -281,7 +325,7 @@ extension EXT4 {
                         let leaf = block.subdata(in: blockOffset..<blockOffset + extentLeafSize).withUnsafeBytes {
                             $0.loadLittleEndian(as: ExtentLeaf.self)
                         }
-                        extents.append((leaf.startLow, leaf.startLow + UInt32(leaf.length)))
+                        extents.append(try Self.extent(of: leaf))
                         blockOffset += extentLeafSize
                     }
                     offset += extentIndexSize

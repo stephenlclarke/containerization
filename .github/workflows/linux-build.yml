@@ -191,6 +191,18 @@ jobs:
           swift test --skip-build --skip "$filter"
         shell: bash
 
+      - name: Build ContainerizationCore
+        run: make core
+
+      - name: Test ContainerizationCore
+        run: make core-test
+
+      - name: Build ContainerizationCore (musl)
+        run: make core-musl
+
+      - name: Check ContainerizationCore dependencies
+        run: make core-check-deps
+
       - name: Check tested Linux checkout
         if: github.repository == 'stephenlclarke/containerization' && github.event_name == 'pull_request'
         shell: bash

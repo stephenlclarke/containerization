@@ -1,5 +1,5 @@
 //===----------------------------------------------------------------------===//
-// Copyright © 2026 Apple Inc. and the Containerization project authors.
+// Copyright © 2026-2027 Apple Inc. and the Containerization project authors.
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -26,6 +26,7 @@ import GRPCCore
 import Logging
 import NIOCore
 import NIOPosix
+import SystemPackage
 
 #if os(Linux)
 #if canImport(Musl)
@@ -115,7 +116,7 @@ public struct AgentCommand: AsyncParsableCommand {
         try Binfmt.mount()
 
         let cgManager = Cgroup2Manager(
-            group: URL(filePath: "/vminitd"),
+            group: FilePath("/").appending("vminitd"),
             logger: log
         )
         try cgManager.create()

@@ -1,5 +1,5 @@
 //===----------------------------------------------------------------------===//
-// Copyright © 2025-2026 Apple Inc. and the Containerization project authors.
+// Copyright © 2025-2027 Apple Inc. and the Containerization project authors.
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -1216,6 +1216,25 @@ struct LinuxContainerTests {
 }
 
 struct LinuxPodGuestSetupTests {
+    @Test func filesystemOperationsRequireAReadyBlockDeviceAndGuestAgent() async throws {
+        let manager = RecordingVirtualMachineManager()
+        let pod = try LinuxPod("pod-trim", vmm: manager) {
+            $0.volumes = [.init(name: "data", source: .tmpfs(sizeBytes: 4096), format: "tmpfs")]
+        }
+        try await pod.addContainer("worker", rootfs: .block(format: "ext4", source: "/tmp/rootfs.img", destination: "/")) { _ in }
+        try await pod.create()
+        await #expect {
+            try await pod.filesystemOperation(volume: "absent", operation: .trim)
+        } throws: { ($0 as? ContainerizationError)?.code == .notFound }
+        await #expect {
+            try await pod.filesystemOperation(volume: "data", operation: .trim)
+        } throws: { ($0 as? ContainerizationError)?.code == .unsupported }
+        await #expect {
+            try await pod.filesystemOperation("worker", operation: .trim, path: "/")
+        } throws: { ($0 as? ContainerizationError)?.code == .invalidState }
+        try await pod.stop()
+    }
+
     @Test func mountsWorkloadRootAndPodVolumeAndAppliesDNSOverrides() async throws {
         let manager = RecordingVirtualMachineManager()
         let pod = try LinuxPod("pod-setup", vmm: manager) {
@@ -1828,6 +1847,36 @@ struct UpstreamLinuxContainerTests {
         #expect(vmConfig.memoryInBytes == 2048.mib())
     }
 
+    /// The rootfs mount that `LinuxContainer.create()` hands the VMM.
+    private func attachedRootfs(options: [String], writableLayer: Containerization.Mount?) async throws -> Containerization.Mount {
+        let vmm = StubVMM()
+        let container = try LinuxContainer(
+            "rootfs-attach-test",
+            rootfs: .block(format: "ext4", source: "/dev/null", destination: "/", options: options),
+            writableLayer: writableLayer,
+            vmm: vmm
+        ) { config in
+            config.process.arguments = ["/bin/true"]
+        }
+        await #expect(throws: (any Error).self) {
+            try await container.create()
+        }
+        let mounts = try #require(vmm.capturedConfiguration?.mountsByID["rootfs-attach-test"])
+        return try #require(mounts.first)
+    }
+
+    @Test func rootfsIsAttachedReadOnlyWithAWritableLayer() async throws {
+        let writableLayer = Containerization.Mount.block(format: "ext4", source: "/dev/null", destination: "/")
+        let rootfs = try await attachedRootfs(options: [], writableLayer: writableLayer)
+        #expect(rootfs.options.contains("ro"))
+    }
+
+    @Test func rootfsIsAttachedWritableWithoutAWritableLayer() async throws {
+        // The guest writes /etc/hosts and /etc/resolv.conf into the rootfs itself
+        let rootfs = try await attachedRootfs(options: ["ro"], writableLayer: nil)
+        #expect(!rootfs.options.contains("ro"))
+    }
+
     @Test func runtimeSpecCarriesUnifiedResources() throws {
         let container = try LinuxContainer(
             "unified-test",
@@ -1908,6 +1957,14 @@ struct UpstreamLinuxContainerTests {
         #expect(throws: Never.self) {
             _ = try LinuxPod("pod-no-seccomp", vmm: UnusableVMM()) { _ in }
         }
+    }
+
+    /// Stopping a pod that was never created has nothing to do and succeeds,
+    /// any number of times.
+    @Test func podStopOnNeverCreatedPodIsNoOp() async throws {
+        let pod = try LinuxPod("pod-stop-never-created", vmm: UnusableVMM()) { _ in }
+        try await pod.stop()
+        try await pod.stop()
     }
 
     /// A container's own profile carries the same rule as the pod's, and is

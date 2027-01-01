@@ -17,6 +17,7 @@
 #if os(Linux)
 
 import ContainerizationOS
+import CoreProcess
 import Foundation
 import Logging
 import Synchronization
@@ -108,7 +109,7 @@ final class IOPair: Sendable {
 
             for fd in self.registeredFds {
                 do {
-                    try ProcessSupervisor.default.unregisterFd(fd)
+                    try FdPoller.default.unregisterFd(fd)
                 } catch {
                     logger?.error("failed to delete fd from epoll \(fd): \(error)")
                 }
@@ -163,9 +164,9 @@ final class IOPair: Sendable {
                 guard writeFd >= 0 else { throw POSIXError.fromErrno() }
                 io.writeFd = writeFd
 
-                try ProcessSupervisor.default.registerFd(writeFd, mask: .output, handler: self.writeEventHandler(ignoreHup: ignoreHup))
+                try FdPoller.default.registerFd(writeFd, mask: .output, handler: self.writeEventHandler(ignoreHup: ignoreHup))
                 io.registeredFds.append(writeFd)
-                try ProcessSupervisor.default.registerFd(readFd, mask: .input, handler: self.readEventHandler(ignoreHup: ignoreHup))
+                try FdPoller.default.registerFd(readFd, mask: .input, handler: self.readEventHandler(ignoreHup: ignoreHup))
                 io.registeredFds.append(readFd)
             } catch {
                 io.close(logger: self.logger)
