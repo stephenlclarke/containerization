@@ -1,5 +1,5 @@
 //===----------------------------------------------------------------------===//
-// Copyright © 2026 Apple Inc. and the Containerization project authors.
+// Copyright © 2026-2027 Apple Inc. and the Containerization project authors.
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -31,29 +31,10 @@ package struct Cgroup2ProcessInfo: Sendable, Equatable {
     package var time: String
     package var command: String
 
-    package init(
-        uid: String,
-        pid: Int32,
-        ppid: Int32,
-        cpu: Int32,
-        startTime: String,
-        tty: String,
-        time: String,
-        command: String
-    ) {
-        self.uid = uid
-        self.pid = pid
-        self.ppid = ppid
-        self.cpu = cpu
-        self.startTime = startTime
-        self.tty = tty
-        self.time = time
-        self.command = command
-    }
 }
 
 extension Cgroup2Manager {
-    package static let defaultProcRoot = URL(filePath: "/proc")
+    package static let defaultProcRoot = URL(filePath: "/", directoryHint: .isDirectory).appending(component: "proc", directoryHint: .isDirectory)
 
     package static func cpuWeight(fromShares shares: UInt64) -> UInt64 {
         Cgroup2ResourcePlan.cpuWeight(fromShares: shares)

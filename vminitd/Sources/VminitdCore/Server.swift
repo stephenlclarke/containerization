@@ -1,5 +1,5 @@
 //===----------------------------------------------------------------------===//
-// Copyright © 2026 Apple Inc. and the Containerization project authors.
+// Copyright © 2026-2027 Apple Inc. and the Containerization project authors.
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -160,9 +160,11 @@ public final class Initd: Sendable {
             URL(fileURLWithPath: "/run/vminitd-root").appending(path: id)
         }
 
+        private static let agentCgroup = FilePath("/").appending("vminitd-root")
+
         // A sibling of /vminitd: a cgroup holding vminitd cannot delegate controllers to children.
         static func craftRootCgroupPath(id: String) -> FilePath {
-            FilePath("/vminitd-root").appending(id)
+            Self.agentCgroup.appending(id)
         }
 
         func createRootProcess(

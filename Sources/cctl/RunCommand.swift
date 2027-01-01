@@ -1,5 +1,5 @@
 //===----------------------------------------------------------------------===//
-// Copyright © 2025-2026 Apple Inc. and the Containerization project authors.
+// Copyright © 2025-2027 Apple Inc. and the Containerization project authors.
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -158,8 +158,8 @@ extension Application {
         @Flag(name: .long, help: "Make rootfs readonly")
         var readOnly: Bool = false
 
-        @Flag(name: .long, help: "Run with an init process for signal forwarding and zombie reaping")
-        var `init`: Bool = false
+        @Flag(name: .customLong("init"), help: "Run with an init process for signal forwarding and zombie reaping")
+        var useInit: Bool = false
 
         @Flag(name: .customLong("graphics-device"), help: "Attach a virtio-gpu device")
         var graphicsDevice: Bool = false
@@ -313,7 +313,7 @@ extension Application {
                     config.process.capabilities = caps
                 }
 
-                config.useInit = self.`init`
+                config.useInit = self.useInit
                 config.graphics =
                     self.graphicsOutput
                     ? .display()
@@ -466,8 +466,8 @@ extension Application {
         @Flag(name: .long, help: "Make rootfs readonly")
         var readOnly: Bool = false
 
-        @Flag(name: .long, help: "Run with an init process for signal forwarding and zombie reaping")
-        var `init`: Bool = false
+        @Flag(name: .customLong("init"), help: "Run with an init process for signal forwarding and zombie reaping")
+        var useInit: Bool = false
 
         @Option(
             name: [.customLong("kernel"), .customShort("k")],
@@ -636,8 +636,10 @@ extension Application {
                 initfs: initfsMount,
                 imageStore: imageStore,
                 network: network,
-                chBinary: chBinary.map { URL(fileURLWithPath: $0) },
-                virtiofsdBinary: virtiofsdBinary.map { URL(fileURLWithPath: $0) },
+                paths: .init(
+                    chBinary: chBinary.map { URL(fileURLWithPath: $0) },
+                    virtiofsdBinary: virtiofsdBinary.map { URL(fileURLWithPath: $0) }
+                ),
                 logger: log
             )
 
@@ -665,7 +667,7 @@ extension Application {
                 if let hostTerminal {
                     config.process.setTerminalIO(terminal: hostTerminal)
                 }
-                config.useInit = self.`init`
+                config.useInit = self.useInit
 
                 if let interface = config.interfaces.first {
                     var hosts = Hosts.default

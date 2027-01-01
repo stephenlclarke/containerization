@@ -1,5 +1,5 @@
 //===----------------------------------------------------------------------===//
-// Copyright © 2025-2026 Apple Inc. and the Containerization project authors.
+// Copyright © 2025-2027 Apple Inc. and the Containerization project authors.
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -227,7 +227,7 @@ extension EXT4 {
             }
             for index in depth..<names.count {
                 try self.addEntry(
-                    under: nodePtr, name: names[index], mode: Inode.Mode(.S_IFDIR, 0o755),
+                    under: nodePtr, name: names[index], entry: EntryAttributes(mode: Inode.Mode(.S_IFDIR, 0o755)),
                     parentPathForError: { Self.errorPath(names[..<index], absolute: path.isAbsolute) })
                 guard let childPtr = nodePtr.pointee.childrenByName[names[index]] else {
                     throw Error.notFound(Self.errorPath(names[...index], absolute: path.isAbsolute))
@@ -457,9 +457,19 @@ extension EXT4 {
             let parentPath: FilePath = path.dir
             let parentTreeNodePtr = try self.createDirectories(at: parentPath)
             try self.addEntry(
-                under: parentTreeNodePtr, name: path.base, link: link, mode: mode, ts: ts,
-                buf: buf, uid: uid, gid: gid, xattrs: xattrs, fileBuffer: fileBuffer,
+                under: parentTreeNodePtr, name: path.base,
+                entry: EntryAttributes(link: link, mode: mode, ts: ts, uid: uid, gid: gid, xattrs: xattrs),
+                buf: buf, fileBuffer: fileBuffer,
                 parentPathForError: { parentPath })
+        }
+
+        private struct EntryAttributes {
+            var link: FilePath?
+            var mode: UInt16
+            var ts = FileTimestamps()
+            var uid: UInt32?
+            var gid: UInt32?
+            var xattrs: [String: Data]?
         }
 
         // Allocates an inode for a new entry named `name` and attaches it under `parentTreeNodePtr`, which must be
@@ -467,13 +477,8 @@ extension EXT4 {
         private func addEntry(
             under parentTreeNodePtr: Ptr<FileTree.FileTreeNode>,
             name: String,
-            link: FilePath? = nil,
-            mode: UInt16,
-            ts: FileTimestamps = FileTimestamps(),
+            entry: EntryAttributes,
             buf: (any ReadableStream)? = nil,
-            uid: UInt32? = nil,
-            gid: UInt32? = nil,
-            xattrs: [String: Data]? = nil,
             fileBuffer: UnsafeMutableBufferPointer<UInt8>? = nil,
             parentPathForError: () -> FilePath
         ) throws {
@@ -491,7 +496,7 @@ extension EXT4 {
             // Data that was already written to the file stays there, unreferenced.
             try self.populate(
                 child: &childInode, parent: &parentInode, startBlock: &startBlock, endBlock: &endBlock,
-                link: link, mode: mode, ts: ts, buf: buf, uid: uid, gid: gid, xattrs: xattrs, fileBuffer: fileBuffer)
+                entry: entry, buf: buf, fileBuffer: fileBuffer)
             parentInodePtr.pointee = parentInode
             self.inodes.append(Ptr(childInode))
             let childTreeNodePtr = Ptr(
@@ -512,15 +517,12 @@ extension EXT4 {
             parent parentInode: inout Inode,
             startBlock: inout UInt32,
             endBlock: inout UInt32,
-            link: FilePath?,
-            mode: UInt16,
-            ts: FileTimestamps,
+            entry: EntryAttributes,
             buf: (any ReadableStream)?,
-            uid: UInt32?,
-            gid: UInt32?,
-            xattrs: [String: Data]?,
             fileBuffer: UnsafeMutableBufferPointer<UInt8>?
         ) throws {
+            let (link, mode, ts) = (entry.link, entry.mode, entry.ts)
+            let (uid, gid, xattrs) = (entry.uid, entry.gid, entry.xattrs)
             childInode.mode = mode
             // uid,gid
             if let uid {

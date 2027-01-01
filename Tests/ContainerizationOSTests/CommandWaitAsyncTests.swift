@@ -21,7 +21,7 @@ import Testing
 
 @Suite("Command waitAsync tests")
 final class CommandWaitAsyncTests {
-    private static var hostedStressTestsEnabled: Bool {
+    private static var stressTestsEnabled: Bool {
         let process = ProcessInfo.processInfo
         let pauseFile = FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent(".config/container-stack/pause-host-tests")
@@ -31,15 +31,18 @@ final class CommandWaitAsyncTests {
             && process.environment["RUNNER_NAME"] == "containerization-mbp"
             && process.environment["GITHUB_REPOSITORY"] == "stephenlclarke/containerization"
             && process.environment["RUNNER_OS"] == "macOS"
-        return process.environment["GITHUB_ACTIONS"] == "true"
-            && (runner == "github-hosted" || dedicatedMac)
-            && !FileManager.default.fileExists(atPath: pauseFile.path)
+        guard !FileManager.default.fileExists(atPath: pauseFile.path) else { return false }
+        if process.environment["GITHUB_ACTIONS"] == "true" {
+            return runner == "github-hosted" || dedicatedMac
+        }
+        // Local qualification runs this case separately, before the remaining test suites.
+        return process.environment["CONTAINERIZATION_RUN_SCHEDULER_STRESS"] == "1"
     }
 
     /// Parks `waitAsync` on far more children than there are CPUs; the Swift
     /// cooperative pool must keep scheduling. The blocking `wait4` variant
     /// held a pool thread per child and starved it.
-    @Test(.enabled(if: hostedStressTestsEnabled))
+    @Test(.enabled(if: stressTestsEnabled))
     func poolStaysResponsiveWithManyWaiters() async throws {
         let childCount = max(50, 4 * ProcessInfo.processInfo.processorCount)
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

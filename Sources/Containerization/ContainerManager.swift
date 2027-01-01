@@ -1,5 +1,5 @@
 //===----------------------------------------------------------------------===//
-// Copyright © 2025-2026 Apple Inc. and the Containerization project authors.
+// Copyright © 2025-2027 Apple Inc. and the Containerization project authors.
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -506,6 +506,19 @@ extension ContainerManager {
 #if os(Linux)
 
 extension ContainerManager {
+    /// Paths used by the Linux Cloud Hypervisor backend. Unspecified binaries are resolved via PATH.
+    public struct HypervisorPaths: Sendable {
+        public let chBinary: URL?
+        public let virtiofsdBinary: URL?
+        public let runtimeRoot: URL?
+
+        public init(chBinary: URL? = nil, virtiofsdBinary: URL? = nil, runtimeRoot: URL? = nil) {
+            self.chBinary = chBinary
+            self.virtiofsdBinary = virtiofsdBinary
+            self.runtimeRoot = runtimeRoot
+        }
+    }
+
     /// Create a new manager with the provided kernel, initfs mount, image store
     /// and optional network implementation. This will use a cloud-hypervisor
     /// backed VMM implicitly.
@@ -517,9 +530,7 @@ extension ContainerManager {
         initfs: Mount,
         imageStore: ImageStore,
         network: Network? = nil,
-        chBinary: URL? = nil,
-        virtiofsdBinary: URL? = nil,
-        runtimeRoot: URL? = nil,
+        paths: HypervisorPaths = .init(),
         snapshots: SnapshotManager? = nil,
         logger: Logger? = nil
     ) throws {
@@ -527,9 +538,9 @@ extension ContainerManager {
             vmm: CHVirtualMachineManager(
                 kernel: kernel,
                 initialFilesystem: initfs,
-                chBinary: chBinary,
-                virtiofsdBinary: virtiofsdBinary,
-                runtimeRoot: runtimeRoot,
+                chBinary: paths.chBinary,
+                virtiofsdBinary: paths.virtiofsdBinary,
+                runtimeRoot: paths.runtimeRoot,
                 logger: logger
             ),
             imageStore: imageStore,
@@ -547,9 +558,7 @@ extension ContainerManager {
         initfs: Mount,
         root: URL? = nil,
         network: Network? = nil,
-        chBinary: URL? = nil,
-        virtiofsdBinary: URL? = nil,
-        runtimeRoot: URL? = nil,
+        paths: HypervisorPaths = .init(),
         snapshots: SnapshotManager? = nil,
         logger: Logger? = nil
     ) throws {
@@ -558,9 +567,7 @@ extension ContainerManager {
             initfs: initfs,
             imageStore: Self.resolveImageStore(at: root),
             network: network,
-            chBinary: chBinary,
-            virtiofsdBinary: virtiofsdBinary,
-            runtimeRoot: runtimeRoot,
+            paths: paths,
             snapshots: snapshots,
             logger: logger
         )
@@ -574,9 +581,7 @@ extension ContainerManager {
         initfsReference: String,
         imageStore: ImageStore,
         network: Network? = nil,
-        chBinary: URL? = nil,
-        virtiofsdBinary: URL? = nil,
-        runtimeRoot: URL? = nil,
+        paths: HypervisorPaths = .init(),
         snapshots: SnapshotManager? = nil,
         logger: Logger? = nil
     ) async throws {
@@ -585,9 +590,7 @@ extension ContainerManager {
             initfs: await Self.initfsBlock(reference: initfsReference, imageStore: imageStore),
             imageStore: imageStore,
             network: network,
-            chBinary: chBinary,
-            virtiofsdBinary: virtiofsdBinary,
-            runtimeRoot: runtimeRoot,
+            paths: paths,
             snapshots: snapshots,
             logger: logger
         )
@@ -600,9 +603,7 @@ extension ContainerManager {
         initfsReference: String,
         root: URL? = nil,
         network: Network? = nil,
-        chBinary: URL? = nil,
-        virtiofsdBinary: URL? = nil,
-        runtimeRoot: URL? = nil,
+        paths: HypervisorPaths = .init(),
         snapshots: SnapshotManager? = nil,
         logger: Logger? = nil
     ) async throws {
@@ -611,9 +612,7 @@ extension ContainerManager {
             initfsReference: initfsReference,
             imageStore: Self.resolveImageStore(at: root),
             network: network,
-            chBinary: chBinary,
-            virtiofsdBinary: virtiofsdBinary,
-            runtimeRoot: runtimeRoot,
+            paths: paths,
             snapshots: snapshots,
             logger: logger
         )
