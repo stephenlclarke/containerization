@@ -1,4 +1,4 @@
-# Copyright © 2025-2026 Apple Inc. and the Containerization project authors.
+# Copyright © 2025-2027 Apple Inc. and the Containerization project authors.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -48,8 +48,8 @@ protos: $(PROTOC) protoc-gen-swift
 		--swift_opt=Visibility=Public \
 		-I.
 	@for file in \
-		Sources/Containerization/SandboxContext/SandboxContext.pb.swift \
-		Sources/Containerization/SandboxContext/SandboxContext.grpc.swift; do \
+		ContainerizationCore/Sources/CoreSandboxContext/SandboxContext.pb.swift \
+		ContainerizationCore/Sources/CoreSandboxContext/SandboxContext.grpc.swift; do \
 		if [ -s "$$file" ] && [ -n "$$(tail -c 1 "$$file")" ]; then \
 			printf '\n' >> "$$file"; \
 		fi; \
