@@ -140,15 +140,17 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Select the coverage compiler
+        if: github.repository == 'stephenlclarke/containerization'
+        run: echo 'DEVELOPER_DIR=/Applications/Xcode_26.6.app/Contents/Developer' >> "$GITHUB_ENV"
+
       - name: Check protobufs
         run: |
           make protos
           if ! git diff --quiet ; then echo the following files require formatting or license headers: ; git diff --name-only ; false ; fi
 
-      - name: Make containerization and docs
-        run: |
-          make clean containerization docs
-          tar cfz _site.tgz _site
+      - name: Make containerization
+        run: make clean containerization
         env:
           BUILD_CONFIGURATION: ${{ inputs.release && 'release' || 'debug' }}
 
@@ -174,7 +176,11 @@ jobs:
       - name: Test containerization
         timeout-minutes: 15
         run: |
-          make test
+          if [[ "$GITHUB_REPOSITORY" == stephenlclarke/containerization && "$GITHUB_REF_TYPE" != tag ]]; then
+            make coverage-sonar
+          else
+            make test
+          fi
         env:
           REGISTRY_TOKEN: >-
             ${{ (inputs.release || (github.event_name == 'push'
@@ -182,6 +188,17 @@ jobs:
           REGISTRY_USERNAME: >-
             ${{ (inputs.release || (github.event_name == 'push'
             && github.ref == 'refs/heads/main')) && github.actor || '' }}
+
+      - name: Upload coverage evidence
+        if: github.repository == 'stephenlclarke/containerization' && github.ref_type != 'tag'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: sonar-coverage-${{ github.sha }}
+          path: |
+            coverage.lcov
+            coverage.xml
+          overwrite: true
+          if-no-files-found: error
 
       - name: Test containerization integration
         if: ${{ github.repository == 'apple/containerization' }}
@@ -306,13 +323,21 @@ jobs:
           path: vminit.oci.tar
           if-no-files-found: error
 
+      - name: Retain the tested publication client
+        if: github.repository == 'stephenlclarke/containerization' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: |
+          mkdir -p publication/bin
+          cp bin/cctl publication/bin/
+          shasum -a 256 bin/cctl > publication/cctl.sha256
+
       - name: Create publication image tar
         if: >-
           ${{ (inputs.release && github.repository == 'apple/containerization')
           || (github.repository == 'stephenlclarke/containerization'
           && github.event_name == 'push' && github.ref == 'refs/heads/main') }}
         run: |
-          bin/cctl images save vminit:latest -o publication-vminit.tar
+          mkdir -p publication
+          bin/cctl images save vminit:latest -o publication/publication-vminit.tar
 
       - name: Upload publication image
         if: >-
@@ -322,7 +347,7 @@ jobs:
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f  # v6
         with:
           name: publication-vminit-${{ github.sha }}
-          path: publication-vminit.tar
+          path: publication/
           if-no-files-found: error
 
       - name: Create image tar
@@ -360,7 +385,8 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Build publication client
+      - name: Build upstream publication client
+        if: github.repository == 'apple/containerization'
         run: make clean containerization
         env:
           BUILD_CONFIGURATION: ${{ inputs.release && 'release' || 'debug' }}
@@ -369,6 +395,13 @@ jobs:
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131  # v7
         with:
           name: publication-vminit-${{ github.sha }}
+
+      - name: Verify the publication client used by the test job
+        if: github.repository == 'stephenlclarke/containerization'
+        run: |
+          shasum -a 256 bin/cctl | cmp - cctl.sha256
+          chmod +x bin/cctl
+          codesign --verify --strict bin/cctl
 
       - name: Load publication image
         run: bin/cctl images load -i publication-vminit.tar

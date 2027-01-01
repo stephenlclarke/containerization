@@ -1,6 +1,7 @@
 name: Linux build
 
 permissions:
+  actions: read
   contents: read
   pull-requests: read
 
@@ -22,6 +23,7 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       heavy: ${{ steps.filter.outputs.heavy }}
+      verified: ${{ steps.previous.outputs.test }}
     steps:
       - name: Detect duplicate release PR validation
         id: duplicate
@@ -102,10 +104,33 @@ jobs:
 
           printf 'heavy=%s\n' "$heavy" >> "$GITHUB_OUTPUT"
 
+      - name: Check prior Linux evidence
+        id: previous
+        if: github.repository == 'stephenlclarke/containerization' && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.filter.outputs.heavy == 'true'
+        uses: stephenlclarke/container-compose/.github/actions/verified-checks@ba86c9de48d07431687b93f73c01f6547561bc8e
+        with:
+          spec: |
+            {
+              "repo": "containerization",
+              "workflow": "linux-build.yml",
+              "prefix": "linux-tested-",
+              "checks": {
+                "test": {
+                  "job": "Linux compile check",
+                  "labels": ["ubuntu-24.04"],
+                  "steps": ["Test guest publication receipts", "Build containerization", "Build vminitd (glibc)", "Install Static Linux SDK", "Build vminitd (musl)", "Run unit tests", "Record tested Linux checkout"]
+                }
+              }
+            }
+
+      - name: Confirm verified Linux build and tests
+        if: steps.previous.outputs.test == 'true'
+        run: echo 'Reusing the successful Linux checks for this merge.' >> "$GITHUB_STEP_SUMMARY"
+
   swift-version:
     name: Determine Swift version
     needs: changes
-    if: needs.changes.outputs.heavy == 'true'
+    if: needs.changes.outputs.heavy == 'true' && needs.changes.outputs.verified != 'true'
     runs-on: ubuntu-24.04
     outputs:
       image: ${{ steps.version.outputs.image }}
@@ -125,7 +150,7 @@ jobs:
     needs:
       - changes
       - swift-version
-    if: needs.changes.outputs.heavy == 'true'
+    if: needs.changes.outputs.heavy == 'true' && needs.changes.outputs.verified != 'true'
     timeout-minutes: 30
     runs-on: ubuntu-24.04
     container: ${{ needs.swift-version.outputs.image }}
@@ -137,7 +162,11 @@ jobs:
           fetch-depth: 0
 
       - name: Install system dependencies
-        run: apt-get update && apt-get install -y curl make libarchive-dev libbz2-dev liblzma-dev libssl-dev
+        run: apt-get update && apt-get install -y curl make python3 jq libarchive-dev libbz2-dev liblzma-dev libssl-dev
+
+      - name: Test guest publication receipts
+        if: github.repository == 'stephenlclarke/containerization'
+        run: python3 -B .github/scripts/test_guest_receipt.py
 
       - name: Build containerization
         run: make containerization
@@ -155,7 +184,12 @@ jobs:
         run: |
           test "$GITHUB_ACTIONS" = true
           test "$RUNNER_ENVIRONMENT" = github-hosted
-          swift test --disable-automatic-resolution -Xswiftc -warnings-as-errors
+          # Require proof that the hosted stress case ran, then run the remaining suites.
+          filter='CommandWaitAsyncTests/poolStaysResponsiveWithManyWaiters'
+          swift test --disable-automatic-resolution -Xswiftc -warnings-as-errors --filter "$filter" 2>&1 | tee "$RUNNER_TEMP/scheduler-test.log"
+          grep -F 'poolStaysResponsiveWithManyWaiters() passed' "$RUNNER_TEMP/scheduler-test.log"
+          swift test --skip-build --skip "$filter"
+        shell: bash
 
       - name: Build ContainerizationCore
         run: make core
@@ -168,3 +202,20 @@ jobs:
 
       - name: Check ContainerizationCore dependencies
         run: make core-check-deps
+
+      - name: Check tested Linux checkout
+        if: github.repository == 'stephenlclarke/containerization' && github.event_name == 'pull_request'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git rev-parse HEAD > linux-tested.txt
+
+      - name: Record tested Linux checkout
+        if: github.repository == 'stephenlclarke/containerization' && github.event_name == 'pull_request'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: linux-tested-${{ github.sha }}
+          path: linux-tested.txt
+          overwrite: true
+          if-no-files-found: error
