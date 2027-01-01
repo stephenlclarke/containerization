@@ -475,7 +475,11 @@ struct Ext4FormatEmptyRangeTests {
         #expect(ext4.superBlock.blocksCountLow == 40_960)
 
         let partialGroup = try ext4.getGroupDescriptor(1)
-        #expect(partialGroup.freeBlocksCountLow == 8_192)  // Metadata is packed into the first group.
+        #expect(partialGroup.freeBlocksCountLow == 8_192)
+        // The empty group's metadata is packed into the first group.
+        #expect(partialGroup.inodeTableLow < ext4.superBlock.blocksPerGroup)
+        #expect(partialGroup.blockBitmapLow < ext4.superBlock.blocksPerGroup)
+        #expect(partialGroup.inodeBitmapLow < ext4.superBlock.blocksPerGroup)
     }
 
     @Test func tinyLastBlockGroupUsesPackedMetadata() throws {
