@@ -129,7 +129,11 @@ jobs:
     timeout-minutes: 60
     runs-on: >-
       ${{ github.repository == 'apple/containerization'
-      && fromJSON('["self-hosted", "macos", "goldengate", "ARM64"]') || 'macos-26' }}
+      && fromJSON('["self-hosted", "macos", "goldengate", "ARM64"]') || github.repository == 'stephenlclarke/containerization' && github.actor == github.repository_owner
+      && ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+      && github.event.pull_request.user.login == github.repository_owner && !inputs.release)
+      || (github.event_name == 'push' && github.ref_protected && github.ref == 'refs/heads/main'))
+      && fromJSON('["self-hosted", "macOS", "ARM64", "containerization-mbp"]') || 'macos-26' }}
     permissions:
       contents: read
       packages: read
@@ -139,10 +143,23 @@ jobs:
         uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8  # v6
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Select the coverage compiler
         if: github.repository == 'stephenlclarke/containerization'
-        run: echo 'DEVELOPER_DIR=/Applications/Xcode_26.6.app/Contents/Developer' >> "$GITHUB_ENV"
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$RUNNER_ENVIRONMENT" == self-hosted ]]; then
+            [[ "$RUNNER_NAME" == containerization-mbp && "$RUNNER_ARCH" == ARM64 ]]
+            [[ ! -e "$HOME/.config/container-stack/pause-host-tests" ]]
+            export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
+            xcodebuild -version | grep -Fx 'Xcode 27.3'
+            echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"
+            echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
+          else
+            echo 'DEVELOPER_DIR=/Applications/Xcode_26.6.app/Contents/Developer' >> "$GITHUB_ENV"
+          fi
 
       - name: Check protobufs
         run: |
@@ -150,7 +167,10 @@ jobs:
           if ! git diff --quiet ; then echo the following files require formatting or license headers: ; git diff --name-only ; false ; fi
 
       - name: Make containerization
-        run: make clean containerization
+        run: |
+          # An ephemeral Mac checkout is already clean. Leave the host dev image and volume alone.
+          if [[ "$RUNNER_NAME" != containerization-mbp ]]; then make clean; fi
+          make containerization
         env:
           BUILD_CONFIGURATION: ${{ inputs.release && 'release' || 'debug' }}
 

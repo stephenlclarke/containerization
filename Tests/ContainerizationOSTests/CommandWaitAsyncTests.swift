@@ -1,5 +1,5 @@
 //===----------------------------------------------------------------------===//
-// Copyright © 2026 Apple Inc. and the Containerization project authors.
+// Copyright © 2026-2027 Apple Inc. and the Containerization project authors.
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -25,8 +25,14 @@ final class CommandWaitAsyncTests {
         let process = ProcessInfo.processInfo
         let pauseFile = FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent(".config/container-stack/pause-host-tests")
+        let runner = process.environment["RUNNER_ENVIRONMENT"]
+        let dedicatedMac =
+            runner == "self-hosted"
+            && process.environment["RUNNER_NAME"] == "containerization-mbp"
+            && process.environment["GITHUB_REPOSITORY"] == "stephenlclarke/containerization"
+            && process.environment["RUNNER_OS"] == "macOS"
         return process.environment["GITHUB_ACTIONS"] == "true"
-            && process.environment["RUNNER_ENVIRONMENT"] == "github-hosted"
+            && (runner == "github-hosted" || dedicatedMac)
             && !FileManager.default.fileExists(atPath: pauseFile.path)
     }
 
@@ -44,11 +50,13 @@ final class CommandWaitAsyncTests {
         var launchError: (any Error)?
         do {
             for _ in 0..<childCount {
-                let command = Command("/bin/sh", arguments: [
-                    "-c",
-                    #"i=0; while [ "$i" -lt 30 ]; do [ -f "$1" ] && exit 0; sleep 1; i=$((i+1)); done; exit 124"#,
-                    "wait-fixture", release.path,
-                ])
+                let command = Command(
+                    "/bin/sh",
+                    arguments: [
+                        "-c",
+                        #"i=0; while [ "$i" -lt 30 ]; do [ -f "$1" ] && exit 0; sleep 1; i=$((i+1)); done; exit 124"#,
+                        "wait-fixture", release.path,
+                    ])
                 try command.start()
                 commands.append(command)
             }

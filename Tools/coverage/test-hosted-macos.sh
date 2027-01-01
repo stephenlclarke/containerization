@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Copyright © 2026 Apple Inc. and the Containerization project authors.
+# Copyright © 2026-2027 Apple Inc. and the Containerization project authors.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -15,10 +15,11 @@
 
 # Usage: test-hosted-macos.sh SWIFT [build flags...]
 set -euo pipefail
-if [[ ${GITHUB_ACTIONS:-} != true || ${RUNNER_ENVIRONMENT:-} != github-hosted ||
+if [[ ${GITHUB_ACTIONS:-} != true || (
+      ${RUNNER_ENVIRONMENT:-} != github-hosted && ! ( ${RUNNER_ENVIRONMENT:-} == self-hosted && ${RUNNER_NAME:-} == containerization-mbp ) ) ||
       ${RUNNER_OS:-} != macOS || ${GITHUB_REPOSITORY:-} != stephenlclarke/containerization ||
       -e "$HOME/.config/container-stack/pause-host-tests" ]]; then
-    printf 'The split scheduler gate requires hosted macOS on the Containerization fork.\n' >&2
+    printf 'The split scheduler gate requires an authorised Mac runner on the Containerization fork.\n' >&2
     exit 77
 fi
 swift=${1:?expected Swift executable}

@@ -1,4 +1,4 @@
-# Copyright © 2025-2026 Apple Inc. and the Containerization project authors.
+# Copyright © 2025-2027 Apple Inc. and the Containerization project authors.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -469,7 +469,7 @@ update-libarchive-source:
 
 coverage_test = $(SWIFT) test --enable-code-coverage $(SWIFT_CONFIGURATION)
 full_coverage_test = $(coverage_test)
-ifeq ($(GITHUB_REPOSITORY):$(GITHUB_ACTIONS):$(RUNNER_ENVIRONMENT):$(UNAME_S),stephenlclarke/containerization:true:github-hosted:Darwin)
+ifeq ($(GITHUB_REPOSITORY):$(GITHUB_ACTIONS):$(UNAME_S),stephenlclarke/containerization:true:Darwin)
 full_coverage_test = /bin/bash Tools/coverage/test-hosted-macos.sh "$(SWIFT)" $(SWIFT_CONFIGURATION)
 endif
 

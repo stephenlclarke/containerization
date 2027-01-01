@@ -2,3 +2,6 @@ self-hosted-runner:
   labels:
     - tahoe
     - ARM64
+    - goldengate
+    - macOS
+    - containerization-mbp
