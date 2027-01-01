@@ -1,5 +1,5 @@
 //===----------------------------------------------------------------------===//
-// Copyright © 2025-2026 Apple Inc. and the Containerization project authors.
+// Copyright © 2025-2027 Apple Inc. and the Containerization project authors.
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -1216,6 +1216,25 @@ struct LinuxContainerTests {
 }
 
 struct LinuxPodGuestSetupTests {
+    @Test func filesystemOperationsRequireAReadyBlockDeviceAndGuestAgent() async throws {
+        let manager = RecordingVirtualMachineManager()
+        let pod = try LinuxPod("pod-trim", vmm: manager) {
+            $0.volumes = [.init(name: "data", source: .tmpfs(sizeBytes: 4096), format: "tmpfs")]
+        }
+        try await pod.addContainer("worker", rootfs: .block(format: "ext4", source: "/tmp/rootfs.img", destination: "/")) { _ in }
+        try await pod.create()
+        await #expect {
+            try await pod.filesystemOperation(volume: "absent", operation: .trim)
+        } throws: { ($0 as? ContainerizationError)?.code == .notFound }
+        await #expect {
+            try await pod.filesystemOperation(volume: "data", operation: .trim)
+        } throws: { ($0 as? ContainerizationError)?.code == .unsupported }
+        await #expect {
+            try await pod.filesystemOperation("worker", operation: .trim, path: "/")
+        } throws: { ($0 as? ContainerizationError)?.code == .invalidState }
+        try await pod.stop()
+    }
+
     @Test func mountsWorkloadRootAndPodVolumeAndAppliesDNSOverrides() async throws {
         let manager = RecordingVirtualMachineManager()
         let pod = try LinuxPod("pod-setup", vmm: manager) {

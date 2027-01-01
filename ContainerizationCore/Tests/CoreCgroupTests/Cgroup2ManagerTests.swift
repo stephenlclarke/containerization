@@ -1,5 +1,5 @@
 //===----------------------------------------------------------------------===//
-// Copyright © 2026 Apple Inc. and the Containerization project authors.
+// Copyright © 2026-2027 Apple Inc. and the Containerization project authors.
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -73,11 +73,13 @@ struct Cgroup2ManagerTests {
         try writeFile(root.appending("cgroup.controllers"), "cpu pids rdma\n")
         try makeDirectories(root.appending("a/b"), permissions: 0o755)
         try writeFile(root.appending("a/cgroup.subtree_control"), "")
+        try writeFile(root.appending("a/b/cgroup.subtree_control"), "")
 
         try Cgroup2Manager(mountPoint: root, group: "/a/b").toggleAllAvailableControllers(enable: true)
 
-        #expect(try readFile(root.appending("cgroup.subtree_control")) == "+cpu +pids")
-        #expect(try readFile(root.appending("a/cgroup.subtree_control")) == "+cpu +pids")
+        #expect(try readFile(root.appending("cgroup.subtree_control")) == "+cpu +pids +rdma")
+        #expect(try readFile(root.appending("a/cgroup.subtree_control")) == "+cpu +pids +rdma")
+        #expect(try readFile(root.appending("a/b/cgroup.subtree_control")).isEmpty)
     }
 
     @Test func readsMemoryEvents() throws {

@@ -1,5 +1,5 @@
 //===----------------------------------------------------------------------===//
-// Copyright © 2026 Apple Inc. and the Containerization project authors.
+// Copyright © 2026-2027 Apple Inc. and the Containerization project authors.
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -56,6 +56,45 @@ private struct UnbootableVirtualMachineManager: VirtualMachineManager {
 
 @Suite
 struct ContainerManagerTests {
+    @Test func managerResolvesLocalGuestAndReusesExistingInitfs() async throws {
+        let root = FileManager.default.uniqueTemporaryDirectory(create: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let kernel = Kernel(path: root.appendingPathComponent("kernel"), platform: .linuxHost)
+        let disk = root.appendingPathComponent("initfs.ext4")
+        let mount = Mount.block(format: "ext4", source: disk.path, destination: "/", options: ["ro"])
+        #if os(Linux)
+        let paths = ContainerManager.HypervisorPaths(
+            chBinary: URL(fileURLWithPath: "/bin/true"), virtiofsdBinary: URL(fileURLWithPath: "/bin/false"),
+            runtimeRoot: root.appendingPathComponent("runtime"))
+        let first = try ContainerManager(kernel: kernel, initfs: mount, root: root, paths: paths)
+        #else
+        let first = try ContainerManager(kernel: kernel, initfs: mount, root: root)
+        #endif
+        #expect(first.imageStore.path == root)
+        let archive = root.appendingPathComponent("init.tar.gz")
+        let writer = try ArchiveWriter(format: .pax, filter: .gzip, file: archive)
+        let entry = WriteEntry()
+        entry.path = "init"
+        entry.fileType = .regular
+        entry.permissions = 0o755
+        entry.size = 4
+        try writer.writeEntry(entry: entry, data: Data("init".utf8))
+        try writer.finishEncoding()
+        let reference = "test.local/guest:manager"
+        _ = try await InitImage.create(
+            reference: reference, rootfs: archive, platform: SystemPlatform.linuxHost.ociPlatform(),
+            imageStore: first.imageStore, contentStore: first.imageStore.contentStore)
+        for _ in 0..<2 {
+            #if os(Linux)
+            let manager = try await ContainerManager(kernel: kernel, initfsReference: reference, root: root, paths: paths)
+            #else
+            let manager = try await ContainerManager(kernel: kernel, initfsReference: reference, root: root)
+            #endif
+            #expect(manager.imageStore.path == root)
+            #expect(FileManager.default.fileExists(atPath: disk.path))
+        }
+    }
+
     @Test(arguments: ["", ".", "..", "../outside", "/tmp/outside", "nested/path"])
     func containerPathRejectsUnsafeIdentifiers(_ id: String) {
         #expect(throws: Error.self) {

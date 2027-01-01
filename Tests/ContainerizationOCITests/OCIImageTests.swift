@@ -1,5 +1,5 @@
 //===----------------------------------------------------------------------===//
-// Copyright © 2025-2026 Apple Inc. and the Containerization project authors.
+// Copyright © 2025-2027 Apple Inc. and the Containerization project authors.
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -22,6 +22,19 @@ import Testing
 @testable import ContainerizationOCI
 
 struct OCITests {
+    @Test func processUsesImageSettingsAndDefaults() {
+        let defaults = ContainerizationOCI.Process(from: ImageConfig())
+        #expect(defaults.args.isEmpty)
+        #expect(defaults.cwd == "/")
+        #expect(defaults.env.isEmpty)
+        let config = ImageConfig(user: "builder", env: ["PATH=/bin"], entrypoint: ["sh"], cmd: ["-l"], workingDir: "/work")
+        let process = ContainerizationOCI.Process(from: config)
+        #expect(process.user.username == "builder")
+        #expect(process.args == ["sh", "-l"])
+        #expect(process.cwd == "/work")
+        #expect(process.env == ["PATH=/bin"])
+    }
+
     /// Descriptor digests are validated when decoded, so fixtures that round trip
     /// through JSON need well formed `sha256:<64 hex>` values.
     private static func digest(_ seed: String) -> String {

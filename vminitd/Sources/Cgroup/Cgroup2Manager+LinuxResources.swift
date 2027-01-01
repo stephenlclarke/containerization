@@ -34,7 +34,7 @@ package struct Cgroup2ProcessInfo: Sendable, Equatable {
 }
 
 extension Cgroup2Manager {
-    package static let defaultProcRoot = URL(filePath: "/", directoryHint: .isDirectory).appending(component: "proc", directoryHint: .isDirectory)
+    package static let defaultProcRoot = URL(fileURLWithPath: "/proc", isDirectory: true)
 
     package static func cpuWeight(fromShares shares: UInt64) -> UInt64 {
         Cgroup2ResourcePlan.cpuWeight(fromShares: shares)

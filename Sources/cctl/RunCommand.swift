@@ -567,6 +567,65 @@ extension Application {
             try SeccompFlags.validate(seccomp: seccomp, profilePath: seccompProfile, ociRuntimePath: ociRuntimePath)
         }
 
+        func configure(
+            _ config: inout LinuxContainer.Configuration, processArguments: [String], hostTerminal: Terminal?,
+            seccompSelection: LinuxContainer.Configuration.SeccompProfile
+        ) throws {
+            config.cpus = self.cpus
+            config.memoryInBytes = self.memory.mib()
+            config.process.arguments = processArguments
+            config.process.workingDirectory = self.cwd
+            if let hostTerminal {
+                config.process.setTerminalIO(terminal: hostTerminal)
+            }
+            config.useInit = self.useInit
+
+            if let interface = config.interfaces.first {
+                var hosts = Hosts.default
+                for address in [interface.ipv4Address?.address.description, interface.ipv6Address?.address.description].compactMap({ $0 }) {
+                    hosts.entries.append(.init(ipAddress: address, hostnames: [self.id]))
+                }
+                config.hosts = hosts
+
+                // ContainerManager points DNS at the gateway; cctl prefers
+                // --ns, falling back to the host resolver.
+                let resolved =
+                    self.nameservers.isEmpty
+                    ? Self.readHostNameservers()
+                    : self.nameservers
+                config.dns = DNS(nameservers: resolved)
+            }
+
+            if let ociRuntimePath = self.ociRuntimePath {
+                config.ociRuntimePath = ociRuntimePath
+            }
+            config.seccompProfile = seccompSelection
+
+            for mount in self.mounts {
+                let paths = mount.split(separator: ":")
+                if paths.count != 2 {
+                    throw ContainerizationError(
+                        .invalidArgument,
+                        message: "incorrect mount format detected: \(mount)"
+                    )
+                }
+                config.mounts.append(
+                    Mount.share(source: String(paths[0]), destination: String(paths[1]))
+                )
+            }
+            config.mounts.append(contentsOf: self.blocks)
+
+            if !self.capAdd.isEmpty {
+                var caps = LinuxCapabilities.defaultOCICapabilities
+                for cap in self.capAdd {
+                    caps.bounding.append(cap)
+                    caps.effective.append(cap)
+                    caps.permitted.append(cap)
+                }
+                config.process.capabilities = caps
+            }
+        }
+
         func run() async throws {
             // Before the image pull: a bad path shouldn't cost a registry round
             // trip first.
@@ -660,59 +719,7 @@ extension Application {
                 // Give the VM memory headroom for the guest kernel and vminitd.
                 vm: VMResources(cpus: cpus, memoryInBytes: memory.mib() + VMResources.guestMemoryOverhead)
             ) { config in
-                config.cpus = self.cpus
-                config.memoryInBytes = self.memory.mib()
-                config.process.arguments = processArguments
-                config.process.workingDirectory = self.cwd
-                if let hostTerminal {
-                    config.process.setTerminalIO(terminal: hostTerminal)
-                }
-                config.useInit = self.useInit
-
-                if let interface = config.interfaces.first {
-                    var hosts = Hosts.default
-                    for address in [interface.ipv4Address?.address.description, interface.ipv6Address?.address.description].compactMap({ $0 }) {
-                        hosts.entries.append(.init(ipAddress: address, hostnames: [self.id]))
-                    }
-                    config.hosts = hosts
-
-                    // ContainerManager points DNS at the gateway; cctl prefers
-                    // --ns, falling back to the host resolver.
-                    let resolved =
-                        self.nameservers.isEmpty
-                        ? Self.readHostNameservers()
-                        : self.nameservers
-                    config.dns = DNS(nameservers: resolved)
-                }
-
-                if let ociRuntimePath = self.ociRuntimePath {
-                    config.ociRuntimePath = ociRuntimePath
-                }
-                config.seccompProfile = seccompSelection
-
-                for mount in self.mounts {
-                    let paths = mount.split(separator: ":")
-                    if paths.count != 2 {
-                        throw ContainerizationError(
-                            .invalidArgument,
-                            message: "incorrect mount format detected: \(mount)"
-                        )
-                    }
-                    config.mounts.append(
-                        Mount.share(source: String(paths[0]), destination: String(paths[1]))
-                    )
-                }
-                config.mounts.append(contentsOf: self.blocks)
-
-                if !self.capAdd.isEmpty {
-                    var caps = LinuxCapabilities.defaultOCICapabilities
-                    for cap in self.capAdd {
-                        caps.bounding.append(cap)
-                        caps.effective.append(cap)
-                        caps.permitted.append(cap)
-                    }
-                    config.process.capabilities = caps
-                }
+                try configure(&config, processArguments: processArguments, hostTerminal: hostTerminal, seccompSelection: seccompSelection)
             }
 
             defer {
